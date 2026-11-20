@@ -62,3 +62,23 @@ def setup_logging(args):
             disable_progress_bars()
         except ImportError:
             pass
+
+
+class Progress:
+    """A "[ 37/133  28%  ~41 min left]" prefix for per-question output lines.
+
+    The estimate is the average time per finished item so far times the
+    items left; it settles after a few items."""
+
+    def __init__(self, total):
+        import time
+        self.total, self.done, self.started, self._time = total, 0, time.time(), time.time
+
+    def step(self):
+        """Count one finished item and return the prefix for its line."""
+        self.done += 1
+        elapsed = self._time() - self.started
+        left = elapsed / self.done * (self.total - self.done)
+        eta = f"~{left / 60:.0f} min left" if left >= 60 else f"~{left:.0f} s left" if self.done < self.total else "done"
+        width = len(str(self.total))
+        return f"[{self.done:>{width}}/{self.total} {self.done / self.total:>4.0%}  {eta:>13}]"

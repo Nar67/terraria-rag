@@ -37,7 +37,7 @@ from openai import OpenAI
 
 from ask import (LLM_TIMEOUT, LLM_URL, MAX_THINKING_TOKENS, explain, format_sources, pick_model,
                  thinking_options)
-from config import HERE, add_logging_args, setup_logging
+from config import HERE, Progress, add_logging_args, setup_logging
 from search import open_collection
 
 log = logging.getLogger("rag.judge")
@@ -298,16 +298,17 @@ def main():
         model = pick_model(client, think=False)  # deterministic model, also with --think: verdicts repeat
         collection = open_collection()
         log.info(f"judging {len(rows)} answers from {args.run.name} with {model}")
+        progress = Progress(len(rows))
         for n, row in enumerate(rows, 1):
             row["judge"] = judge_one(client, model, questions[row["id"]], row,
                                      load_sources(collection, row["retrieved"]), think)
             v = row["judge"]
             if "error" in v:
-                print(f"ERR {row['id']:<26} {v['error']}")
+                print(f"{progress.step()} ERR {row['id']:<26} {v['error']}")
                 continue
             bad = [f"{c['claim']}   [{why_unsupported(c)}]" for c in v["claims"] if not c["supported"]]
             mark = "ok " if v["faithful"] and v["correct"] else "BAD"
-            print(f"{mark} {row['id']:<26} faithful {str(v['faithful']):<5}  answers {v['rating']:<9}"
+            print(f"{progress.step()} {mark} {row['id']:<26} faithful {str(v['faithful']):<5}  answers {v['rating']:<9}"
                   f"  claims {len(v['claims']) - len(bad)}/{len(v['claims'])}")
             for claim in bad:
                 print(f"    unsupported: {claim}")

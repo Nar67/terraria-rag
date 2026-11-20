@@ -40,3 +40,15 @@ def test_score_retrieval_rank_and_evidence():
 ])
 def test_fact_found(fact, answer, found):
     assert fact_found(fact, answer) is found
+
+
+def test_progress_prefix():
+    from config import Progress
+    p = Progress(4)
+    clock = iter([60, 120, 180, 240])  # one item per minute
+    p.started, p._time = 0, lambda: next(clock)
+    first, second = p.step(), p.step()
+    assert first.startswith("[1/4  25%") and first.endswith("~3 min left]")
+    assert second.startswith("[2/4  50%") and second.endswith("~2 min left]")
+    p.step()
+    assert p.step().endswith("done]")

@@ -40,7 +40,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from config import HERE, add_logging_args, setup_logging
+from config import HERE, Progress, add_logging_args, setup_logging
 from search import TUNING, Searcher, wants_history
 
 log = logging.getLogger("rag.eval")
@@ -223,6 +223,7 @@ def main():
     settings = {**TUNING, **knobs}
     rows = []
     started = time.time()
+    progress = Progress(len(questions))
     for q in questions:
         trace = None
         if args.agent:
@@ -269,7 +270,7 @@ def main():
             marks.append(f"facts {row['facts']:>4.0%}")
         perfect = (not row["answerable"] or (row["page_hit"] and row["evidence"] == 1 and row["history_ok"])) \
             and row.get("facts", 1) == 1
-        print(f"{'ok ' if perfect else 'BAD'} {q['id']:<26} {'  '.join(marks)}")
+        print(f"{progress.step()} {'ok ' if perfect else 'BAD'} {q['id']:<26} {'  '.join(marks)}", flush=True)
         if not perfect and row["answerable"] and row["missing_evidence"]:
             print(f"    missing evidence: {row['missing_evidence']}")
         if not perfect and row.get("missing_facts"):
