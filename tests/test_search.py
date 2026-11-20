@@ -9,6 +9,8 @@ from search import normalize, titles_in_query, wants_history
     ("Was the Night's Edge nerfed?", True),
     ("How do I summon the Eye of Cthulhu?", False),
     ("What does the Moon Lord drop?", False),
+    # present tense describes what a thing does, not a past version
+    ("What does the For the Worthy seed change?", False),
 ])
 def test_wants_history(question, history):
     assert wants_history(question) is history

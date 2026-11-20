@@ -48,7 +48,7 @@ TUNING = {"pool": 100, "vector_weight": 2.0, "title_boost": 0.5, "trivia_weight"
 
 # Questions about versions or changes are the ones History chunks can answer.
 HISTORY_WORDS = re.compile(
-    r"\b(\d+\.\d+(\.\d+)*|history|patch(es)?|updates?|versions?|changed?|changes|"
+    r"\b(\d+\.\d+(\.\d+)*|history|patch(es)?|updates?|versions?|changed|"
     r"added|introduced|removed|nerf(ed)?|buff(ed)?|previously|used to|when was|when were)\b",
     re.I,
 )
