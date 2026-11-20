@@ -1,6 +1,9 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 
-from judge import quote_in, score
+from judge import RETRY_TEMPERATURE, judge_one, quote_in, score
 
 SOURCES = [{"text": "\n".join([
     "Guide : Crafting a Shellphone > Goblin Tech",
@@ -18,6 +21,8 @@ SOURCES = [{"text": "\n".join([
     ("Goblin Tech: Stopwatch, DPS Meter, Metal Detector", True),
     ("Stopwatch: Buy from Traveling Merchant (see above for tips).\nDPS Meter: Buy from Traveling Merchant (see above for tips).", True),
     ("Tally Counter: Drop from Dungeon enemies (post-Skeletron)", True),
+    # a list's heading joined to an item more than QUOTE_WINDOW lines below it
+    ("Guide : Crafting a Shellphone > Goblin Tech: - Defeat Skeletron in order to access the Dungeon enemies.", True),
     # invented or misplaced support must fail
     ("Kill a Voodoo Demon in the Jungle Temple", False),
     ("Crafting the True Excalibur requires the Excalibur and 24 Chlorophyte Bars.", False),
@@ -80,3 +85,41 @@ def test_cohen_kappa(a, b, kappa):
 
 def test_cohen_kappa_undefined():
     assert cohen_kappa([True, True], [True, True]) is None
+
+
+class FakeClient:
+    """Replies with the given finish reasons in turn, and records each request."""
+    def __init__(self, finishes):
+        self.finishes, self.requests = list(finishes), []
+        self.chat = self.completions = self
+
+    def create(self, **request):
+        self.requests.append(request)
+        verdict = {"claims": [], "coverage": "", "answers_question": "yes", "refuses": False}
+        message = SimpleNamespace(content=json.dumps(verdict))
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason=self.finishes.pop(0), message=message)])
+
+
+@pytest.mark.parametrize("finishes, calls, retried, error", [
+    (["stop"], 1, False, None),
+    (["length", "stop"], 2, True, None),  # a looping verdict is retried once
+    (["length", "length"], 2, None, "verdict cut off at 4096 tokens"),
+])
+def test_judge_one_retries_a_cut_off_verdict(finishes, calls, retried, error):
+    client = FakeClient(finishes)
+    verdict = judge_one(client, "m", {"question": "q", "answer": []}, {"answer": "a"}, [], think=False)
+    assert len(client.requests) == calls
+    assert verdict.get("retried") == retried and verdict.get("error") == error
+    if calls == 2:
+        assert "temperature" not in client.requests[0] and client.requests[1]["temperature"] == RETRY_TEMPERATURE
+
+
+def test_quote_in_reads_a_literal_backslash_n_as_a_line_break():
+    # from the 133-question run: the judge wrote the line breaks as "\\n"
+    bosses = ["The Twins", "The Destroyer", "Skeletron Prime", "Plantera", "Golem"]
+    fact = ("Queen Slime > progression\nQueen Slime (Hardmode, optional).\nAfter the first kill (Aftermath):\n"
+            "- If King Slime has already been defeated, the Princess will begin selling Royal Romance.\n"
+            "- The Queen Slime emote is unlocked.\nNext on the wiki's boss list, in order:\n"
+            + "\n".join(f"- {b} (Hardmode, on the main path)" for b in bosses))
+    quote = "Next on the wiki's boss list, in order:" + "".join(f"\\n- {b} (Hardmode, on the main path)" for b in bosses)
+    assert quote_in(quote, [{"text": fact}])

@@ -43,6 +43,7 @@ from search import open_collection
 log = logging.getLogger("rag.judge")
 
 LABELS = HERE / "eval" / "judge-labels.jsonl"
+RETRY_TEMPERATURE = 0.6  # for a verdict that got cut off, see judge_one
 MAX_VERDICT_TOKENS = 4096  # ~20+ claims with quotes and differences; 3,072 cut off 1-2 long drop lists per run
 
 # Prompt design (DEVLOG §23, after the Hugging Face "LLM as a judge" cookbook):
@@ -99,13 +100,17 @@ def quote_in(quote, sources):
     """Whether the judge's quote really comes from the excerpts.
 
     Judges condense tables and lists and paraphrase lightly, so an exact match
-    is too strict (it rejected real support in testing). Each quote line counts
-    as found when at least QUOTE_MATCH of its meaningful words occur within
-    QUOTE_WINDOW consecutive excerpt lines and every number in it occurs there
-    too: an invented quote ("requires … 24 Chlorophyte Bars") still fails."""
+    is too strict (it rejected real support in testing). Each quote line,
+    sentence or list item counts as found when at least QUOTE_MATCH of its
+    meaningful words occur within QUOTE_WINDOW consecutive excerpt lines and
+    every number in it occurs there too: an invented quote ("requires … 24
+    Chlorophyte Bars") still fails."""
     lines = [l for s in sources for l in s["text"].split("\n") if l.strip()]
     windows = [set(words(" ".join(lines[i:i + QUOTE_WINDOW]))) for i in range(len(lines))]
-    parts = [p for p in re.split(r"\n|\.\.\.|…", quote) if words(p)]
+    # Line breaks (judges sometimes write them as a literal backslash-n), gaps,
+    # and sentence or list-item starts: a quote often joins a list's heading
+    # to an item further down than the window reaches.
+    parts = [p for p in re.split(r"\n|\\n|\.\.\.|…|(?<=[.:;])\s+(?=[A-Z-])|\s+-\s+", quote) if words(p)]
     if not parts:
         return False
     for part in parts:
@@ -152,8 +157,17 @@ def judge_one(client, model, question, row, sources, think):
     else:
         request = {"max_tokens": MAX_VERDICT_TOKENS,
                    "response_format": {"type": "json_schema", "json_schema": {"name": "verdict", "schema": VERDICT_SCHEMA}}}
+    retried = False
     reply = client.chat.completions.create(model=model, messages=messages,
                                            extra_body=thinking_options(think) or None, **request)
+    if reply.choices[0].finish_reason == "length" and not think:
+        # At temperature 0 a verdict now and then loops (the same claim over
+        # and over) or drifts into listing the excerpts' sentences as claims,
+        # and never ends. One retry with a little randomness (fixed seed, so
+        # it repeats) finished both such verdicts of the 133-question run.
+        retried = True
+        reply = client.chat.completions.create(model=model, messages=messages, temperature=RETRY_TEMPERATURE,
+                                               seed=0, extra_body=thinking_options(think) or None, **request)
     text = reply.choices[0].message.content or ""
     if reply.choices[0].finish_reason == "length":
         return {"error": f"verdict cut off at {request['max_tokens']} tokens"}
@@ -161,7 +175,9 @@ def judge_one(client, model, question, row, sources, think):
         verdict = json.loads(text[text.index("{"):text.rindex("}") + 1])
     except ValueError:
         return {"error": "no valid JSON verdict"}
-    return score(verdict, sources, question.get("answerable", True))
+    verdict = score(verdict, sources, question.get("answerable", True))
+    verdict["retried"] = retried
+    return verdict
 
 
 def score(verdict, sources, answerable=True):
