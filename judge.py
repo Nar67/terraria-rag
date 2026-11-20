@@ -54,7 +54,7 @@ JUDGE_PROMPT = """You check answers written by an assistant that answers questio
 
 You get the question, the excerpts the assistant was given, a list of facts a complete answer should cover, and the assistant's answer. Judge only against the excerpts, not your own knowledge of the game. Ignore the answer's citation numbers, wording and formatting.
 
-1. "claims": list every factual claim the answer makes about the game (items, names, places, numbers, conditions, steps), one fact per claim. For each claim, fill in, in this order:
+1. "claims": list every factual claim the answer makes about the game (items, names, places, numbers, conditions, steps), one fact per claim. Sentences about the excerpts or the assistant itself ("the excerpts don't cover mods", "I cannot answer this from the sources") are not claims about the game: leave them out. For each claim, fill in, in this order:
    - "quote": the passage from the excerpts that comes closest to supporting the claim, copied word for word. Empty if nothing does.
    - "differences": compare the claim with the quote detail by detail: names, places, numbers, conditions, yes or no, and which way a rule goes. List every detail of the claim that the quote does not state or states differently. Write "none" only if the quote states every detail.
    - "verdict":
