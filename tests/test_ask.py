@@ -74,18 +74,20 @@ def fake_client(stream):
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: stream)))
 
 
-@pytest.mark.parametrize("reasoning_pieces, answer, think, forced", [
-    (10, ["Use a Suspicious Looking Eye [2]."], True, False),   # short reasoning: untouched
-    (ask.REASONING_BUDGET + 50, [], True, True),                # looping reasoning: stopped and forced
-    (ask.REASONING_BUDGET + 50, [], False, False),              # reasoning off: no budget applies
+@pytest.mark.parametrize("reasoning_pieces, answer, think, forced, resumed", [
+    (10, ["Use a Suspicious Looking Eye [2]."], True, False, False),  # short reasoning: untouched
+    (ask.REASONING_BUDGET + 50, [], True, True, True),                # looping reasoning: stopped and forced
+    (ask.REASONING_BUDGET + 50, [], False, False, True),              # reasoning off: no budget, but no answer either
+    (10, [], True, False, True),                                      # reasoning ended with no answer (§45)
 ])
-def test_reasoning_budget(monkeypatch, reasoning_pieces, answer, think, forced):
+def test_reasoning_budget(monkeypatch, reasoning_pieces, answer, think, forced, resumed):
     """A model that reasons past the budget gets stopped and made to answer
-    (8 of 92 answers were empty without this)."""
+    (8 of 92 answers were empty without this); one that ends its turn after
+    reasoning, with no answer, is asked for the answer."""
     calls = []
 
-    def fake_finish(model, messages, reasoning, on_answer, temperature=None, seed=None):
-        calls.append(reasoning)
+    def fake_finish(model, messages, reasoning, on_answer, temperature=None, seed=None, close=ask.EARLY_STOP):
+        calls.append((reasoning, close))
         on_answer("Forced answer [1].")
         return False
 
@@ -94,9 +96,12 @@ def test_reasoning_budget(monkeypatch, reasoning_pieces, answer, think, forced):
     result = ask.generate(fake_client(stream), "m", [], think)
     assert result["budget_forced"] is forced
     assert stream.closed is forced
-    assert result["answer"] == ("Forced answer [1]." if forced else "".join(answer))
+    assert result["answer"] == ("Forced answer [1]." if resumed else "".join(answer))
     if forced:
-        assert len(calls[0]) == ask.REASONING_BUDGET  # continues from exactly the reasoning so far
+        assert len(calls[0][0]) == ask.REASONING_BUDGET  # continues from exactly the reasoning so far
+        assert calls[0][1] == ask.EARLY_STOP
+    elif resumed:
+        assert calls[0] == ("x" * reasoning_pieces, ask.END_THINK)  # plain close, no "limited time" sentence
 
 
 def test_chatml_matches_qwen_format():

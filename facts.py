@@ -460,8 +460,13 @@ class FactBook:
             tags = "; ".join(f"{k}: {', '.join(v)}" for k, v in box["tags"].items())
             head = f"{box['name']}{' (Hardmode only)' if box['hardmode_only'] else ''}"
             lines.append(f"{head}: {tags}" if tags else head)
+            if mode:  # say whose numbers these are: unlabelled, the model spent 3,000+
+                # reasoning tokens matching them to the wiki's per-mode tables (§45)
+                lines.append(f"Stats in {_modes_label(mode)}:")
             for key, values in box["stats"].items():
                 if any(values.values()):  # sound/immunity rows are icons only
+                    if key == "Max Life":
+                        values = {m: _form_life(v) for m, v in values.items()}
                     lines.append(f"- {key}: {_per_mode(values, mode)}")
         return _source(boxes[0], "stats", "\n".join(lines))
 
@@ -619,6 +624,16 @@ def _distinct(boxes):
 
 def _modes_label(mode):
     return f"{mode.capitalize()} Mode" if mode else "per difficulty"
+
+
+def _form_life(value):
+    """A later boss form's "21000/42000": the form starts when the boss's
+    health falls to 21000 of its 42000 maximum (Plantera: "half of her maximum
+    health (15,000 / 21,000 / 26,775)"). Unexplained, the model read the
+    slash as single player / multiplayer or Classic / Expert and reasoned in
+    circles for 3,000+ tokens (§45)."""
+    m = re.fullmatch(r"\s*(\d[\d,]*)\s*/\s*(\d[\d,]*)\s*", value or "")
+    return f"{m[2]} (this form starts when health falls to {m[1]})" if m else value
 
 
 def _per_mode(values, mode):

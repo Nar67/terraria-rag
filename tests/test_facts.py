@@ -140,7 +140,18 @@ def test_fact_text(book):
     assert drops.count("King Slime drops") == 1                    # the guide's copy of the infobox is skipped
     stats = book.stats("king slime")["text"]
     assert "2000 / 2800 / 3570 (Classic / Expert / Master)" in stats and "Hurt" not in stats
+    expert = book.stats("king slime", "expert")["text"]  # one mode: its values, labelled as that mode
+    assert "Stats in Expert Mode:\n- Max Life: 2800" in expert
     assert "Lens ×6 at Demon Altar or Crimson Altar" in book.recipe("Suspicious Looking Eye")["text"]
+
+
+@pytest.mark.parametrize("value, shown", [
+    ("21000/42000", "42000 (this form starts when health falls to 21000)"),  # a later boss form
+    ("3640", "3640"), ("", ""), (None, None),
+])
+def test_form_life(value, shown):
+    from facts import _form_life
+    assert _form_life(value) == shown
 
 
 @pytest.mark.parametrize("question, mode", [

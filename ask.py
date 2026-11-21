@@ -95,6 +95,7 @@ Rules:
 - If the sources do not contain the answer, say that the wiki excerpts don't cover it, and stop. Do not guess.
 - Cite the sources you used with their numbers in square brackets, like [2] or [1][4], right after the fact they support.
 - Sources marked "history" are changelogs of past game versions. Use them only for questions about versions or changes, and never present an old value as the current one.
+- Sources marked "facts" are read from the wiki's own infobox tables and already sorted by difficulty. When one answers the question, take the value from it; don't re-derive it from the other excerpts.
 - Values often differ by difficulty (Classic / Expert / Master) or platform; say so when it matters.
 - State the requirements the sources give: whether something is Hardmode-only, needs a boss to be defeated first, or depends on the biome, layer, time of day or an event.
 - Be direct and short. Use a list for recipes, steps and drops.
@@ -107,7 +108,7 @@ def format_sources(results, start=1):
     """The excerpts as the model sees them, numbered from start."""
     parts = []
     for n, r in enumerate(results, start):
-        tag = " (history)" if r["kind"] == "history" else ""
+        tag = f" ({r['kind']})" if r["kind"] in ("history", "facts") else ""
         # The chunk text starts with its section path, which names the page.
         parts.append(f"[{n}]{tag} {r['url']}\n{r['text']}")
     return "\n\n".join(parts)
@@ -203,15 +204,19 @@ def chatml(messages):
     return "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
 
 
-def finish_after_reasoning(model, messages, reasoning, on_answer, temperature=None, seed=None):
-    """Let the model answer now, after its reasoning was stopped at the budget.
+END_THINK = "\n</think>\n\n"
+
+
+def finish_after_reasoning(model, messages, reasoning, on_answer, temperature=None, seed=None, close=EARLY_STOP):
+    """Let the model answer now, after its reasoning was stopped at the budget
+    (or ended by itself without an answer: close=END_THINK).
 
     Uses Ollama's raw /api/generate to continue the assistant turn after the
     early-stop sentence (the /v1 API can't continue a turn). Returns True if
     the answer itself was cut off."""
     import httpx  # installed with openai
 
-    prompt = chatml(messages) + "<|im_start|>assistant\n<think>\n" + reasoning.strip() + EARLY_STOP
+    prompt = chatml(messages) + "<|im_start|>assistant\n<think>\n" + reasoning.strip() + close
     options = {"num_predict": MAX_ANSWER_TOKENS}
     if temperature is not None:
         options["temperature"] = temperature
@@ -282,6 +287,12 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
     tags.flush()
     if over_budget:
         cut_off = finish_after_reasoning(model, messages, "".join(reasoning), got_answer, temperature, seed)
+    elif reasoning and not answer and not cut_off:
+        # Now and then the model ends its turn right after reasoning, with no
+        # answer at all (rune-wizard-spawn, §45): let it write the answer.
+        log.info("reasoning ended without an answer; asking for the answer")
+        cut_off = finish_after_reasoning(model, messages, "".join(reasoning), got_answer, temperature, seed,
+                                         close=END_THINK)
     return {"answer": "".join(answer).strip(), "cut_off": cut_off, "budget_forced": over_budget}
 
 
