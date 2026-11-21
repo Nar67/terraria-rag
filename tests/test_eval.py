@@ -1,6 +1,6 @@
 import pytest
 
-from eval import fact_found, hits_target, score_retrieval
+from eval import fact_found, hits_target, score_answer, score_retrieval
 
 QUESTION = {
     "pages": ["Guide:Class setups"],
@@ -52,3 +52,16 @@ def test_progress_prefix():
     assert second.startswith("[2/4  50%") and second.endswith("~2 min left]")
     p.step()
     assert p.step().endswith("done]")
+
+
+PLANTERA = {"answer": ["42000|42,000"], "wrong": [r"21,?000\W{0,6}(hp\W{0,4})?(health\W{0,4})?(in|for)?\W{0,4}single"]}
+
+
+@pytest.mark.parametrize("answer, facts", [
+    ("Plantera has 42,000 health in Expert Mode [1].", 1.0),
+    # the expected number is there, but the a/b infobox value read as single / multiplayer (§46)
+    ("Plantera has a Max Life of **21,000** in single-player and **42,000** in multiplayer [6].", 0.0),
+    ("Plantera has 42,000 health; her second form starts at 21,000 [1].", 1.0),
+])
+def test_score_answer_wrong_facts(answer, facts):
+    assert score_answer(PLANTERA, answer)["facts"] == facts

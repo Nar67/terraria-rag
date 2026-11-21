@@ -78,3 +78,11 @@ def test_sample_page_keeps_recipe():
     assert title == "Zenith"
     assert ("Zenith | Terra Blade, Meowmere, Star Wrath, Influx Waver, The Horseman's Blade, Seedler, "
             "Starfury, Bee Keeper, Enchanted Sword, Copper Shortsword | Mythril Anvil or Orichalcum Anvil") in text
+
+
+def test_form_life_is_written_out():
+    from extract import form_life
+    assert form_life("Classic: 15000/30000 / Expert: 21000/42000") == (
+        "Classic: 30000 (this form starts when health falls to 15000) / "
+        "Expert: 42000 (this form starts when health falls to 21000)")
+    assert form_life("Classic: 4400 / Expert: 8800") == "Classic: 4400 / Expert: 8800"

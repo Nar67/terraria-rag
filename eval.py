@@ -27,8 +27,10 @@ the questions it fails before trusting the number.
 Question format (one JSON object per line):
   {"id", "category", "question", "pages": [...], "evidence": [...],
    "answer": [...], "history": true?, "answerable": false?,
-   "targets": [{"page": ..., "section": ...}]?}
+   "targets": [{"page": ..., "section": ...}]?, "wrong": [regex, ...]?}
 "evidence" and "answer" items may hold alternatives: "a|b".
+"wrong" holds known mistakes (case-insensitive regexes) a correct answer must
+not contain; each one found counts like a missing fact.
 """
 import argparse
 import json
@@ -123,8 +125,11 @@ def score_answer(q, answer):
     if q.get("answerable", True) is False:
         return {"facts": 1.0 if REFUSAL.search(answer) else 0.0, "missing_facts": []}
     missing = [f for f in q["answer"] if not fact_found(f, answer)]
-    return {"facts": 1 - len(missing) / len(q["answer"]), "missing_facts": missing,
-            "cites": bool(re.search(r"\[\d+\]", answer))}
+    # a known mistake costs as much as a missing fact: the expected number can
+    # be present and still be explained wrongly (plantera-health-expert, §46)
+    wrong = [w for w in q.get("wrong", []) if re.search(w, answer, re.I)]
+    return {"facts": max(0.0, 1 - (len(missing) + len(wrong)) / len(q["answer"])), "missing_facts": missing,
+            "wrong_facts": wrong, "cites": bool(re.search(r"\[\d+\]", answer))}
 
 
 def mean(values):

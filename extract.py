@@ -206,6 +206,15 @@ def drop_lines(ul):
     return lines
 
 
+def form_life(value):
+    """A later boss form's health "21000/42000" means the form starts when
+    the boss's health falls to 21000 of 42000 (Plantera: "half of her maximum
+    health (15,000 / 21,000 / 26,775)"). Left as is, the model read the slash
+    as single player / multiplayer and answered Plantera's Expert health
+    wrong (DEVLOG §46); facts.py writes it out the same way."""
+    return re.sub(r"(\d[\d,]*)/(\d[\d,]*)", r"\2 (this form starts when health falls to \1)", value)
+
+
 def infobox_lines(box):
     lines = []
     title = box.find("div", class_="title", recursive=False)
@@ -227,6 +236,8 @@ def infobox_lines(box):
                 tags = td.select(".tag")
                 key = clean(inline_text(th))
                 value = ", ".join(clean(t.get_text(" ")) for t in tags) if tags else clean(inline_text(td))
+                if key == "Max Life":
+                    value = form_life(value)
                 if key and value:  # rows such as "Use:" hold only a sound player
                     lines.append(f"{key}: {value}")
             else:
