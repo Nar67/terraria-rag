@@ -103,7 +103,7 @@ def fact_found(fact, answer):
 
 
 def ask_model(question, results, client, model, think=None, temperature=None, max_tokens=None, seed=None,
-              budget=None):
+              budget=None, lookup=False):
     """The model's answer (reasoning left out) and whether the reasoning budget
     had to force it, through the same code path as ask.py.
 
@@ -112,7 +112,7 @@ def ask_model(question, results, client, model, think=None, temperature=None, ma
     budget: reasoning budget; None uses ask.py's REASONING_BUDGET."""
     from ask import build_messages, generate  # only needed with --answers
 
-    result = generate(client, model, build_messages(question, results), think, temperature, seed, max_tokens,
+    result = generate(client, model, build_messages(question, results, lookup), think, temperature, seed, max_tokens,
                       budget=budget)
     if result["budget_forced"]:
         log.info(f"reasoning budget reached, answer forced: {question[:60]}")
@@ -198,6 +198,8 @@ def main():
                          "Overrides the Modelfile's num_predict for these requests.")
     ap.add_argument("--budget", type=int,
                     help="with --answers: reasoning budget in tokens (default: ask.py's REASONING_BUDGET, 3072)")
+    ap.add_argument("--no-fast-lookups", dest="fast_lookups", action="store_false",
+                    help="with --answers: reason on drops/stats lookups too (by default: no reasoning, lookup rules, §47-48)")
     ap.add_argument("--no-facts", dest="facts", action="store_false",
                     help="don't add fact sources (NPC stats, drops, recipes from facts.py)")
     ap.add_argument("--save", type=Path, help="write all results to this JSON file")
@@ -212,13 +214,15 @@ def main():
     client = model = planner = None
     if args.answers or args.agent:
         import openai  # noqa: F401  (fail early if missing)
-        from ask import LLM_TIMEOUT, LLM_URL, explain, pick_model
+        from ask import LLM_TIMEOUT, LLM_URL, explain, is_lookup, lookup_sources, pick_model
         from openai import OpenAI
         import os
         client = OpenAI(base_url=LLM_URL, api_key=os.environ.get("RAG_LLM_KEY", "none"),
                         timeout=LLM_TIMEOUT, max_retries=1)
         try:
             model = pick_model(client, args.think) if args.answers else None
+            lookup_model = (pick_model(client, think=False)
+                            if args.answers and args.fast_lookups and args.think is not True else None)
             planner = pick_model(client, think=False) if args.agent else None
         except Exception as e:  # report server problems once, not per question
             sys.exit(explain(e) or str(e))
@@ -257,10 +261,16 @@ def main():
         if args.answers:
             try:
                 answer_started = time.time()
+                lookup = args.fast_lookups and args.think is not True and is_lookup(results)
+                row["lookup"] = lookup
+                if lookup:  # retrieval was scored on the full list; the model and judge see this one
+                    results = lookup_sources(results)
+                    row["retrieved"] = [r for r in row["retrieved"] if r["id"] in {x["id"] for x in results}]
                 row["answer"], row["budget_forced"] = ask_model(
-                    q["question"], results, client, model, args.think,
+                    q["question"], results, client, lookup_model if lookup else model,
+                    False if lookup else args.think,
                     None if args.temperature == "model" else float(args.temperature), args.max_tokens, args.seed,
-                    args.budget)
+                    args.budget, lookup)
             except Exception as e:
                 from ask import explain
                 message = explain(e)
@@ -295,7 +305,7 @@ def main():
     print(summarise(rows, args.answers))
     if args.save:
         args.save.parent.mkdir(parents=True, exist_ok=True)
-        args.save.write_text(json.dumps({"mode": args.mode, "k": args.k, "tuning": settings, "budget": args.budget, "rows": rows},
+        args.save.write_text(json.dumps({"mode": args.mode, "k": args.k, "tuning": settings, "budget": args.budget, "fast_lookups": args.fast_lookups, "rows": rows},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
         log.info(f"saved results to {args.save}")
 

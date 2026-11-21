@@ -114,9 +114,49 @@ def format_sources(results, start=1):
     return "\n\n".join(parts)
 
 
-def build_messages(question, results):
+# Fast path for plain lookups (DEVLOG §47, experiment): when the only fact
+# sources are drops / stats / recipes, the answer is a copy of them. Reasoning
+# then mostly re-checks them against the wiki chunks (median 40 s); without
+# reasoning it took 5 s but added facts from memory (§32), hence these rules.
+# Recipes stay on the reasoning path: without it the model listed the
+# Celestial Sigil's use conditions as crafting requirements, and "Scale Mail
+# or Shell?" got routed by its recipes and invented set totals (§47).
+LOOKUP_KINDS = ("drops", "stats")
+# The raw infobox section each lookup repeats, all modes at once
+INFOBOX_SECTION = {"drops": "[Drops]", "stats": "[Statistics]"}
+LOOKUP_RULES = """
+
+This question is a lookup that the source marked "facts" answers. Answer from that source:
+- Copy every value as it is written there: names, numbers, chances, quantities, difficulty modes and conditions. Keep its grouping, such as "one of the following" or "in the Treasure Bag".
+- Add nothing the sources don't say: no explanations, formulas, tips or comparisons from memory.
+- Use the other excerpts only for a part of the question the facts source doesn't cover.
+- Cite the facts source's number, like [1], after the values you take from it."""
+
+
+def is_lookup(results):
+    """Whether the fact sources are all drops / stats / recipe lookups."""
+    facts = [r for r in results if r["kind"] == "facts"]
+    return bool(facts) and all(r["id"].split(":")[1] in LOOKUP_KINDS for r in facts)
+
+
+def lookup_sources(results):
+    """The sources for a lookup: without the raw infobox chunks of the same
+    page (or its strategy guide) that repeat the fact source's drops or
+    stats for every mode. Without reasoning the model copied from those
+    instead: Master-only drops in an Expert list (king-slime-expert, §47)."""
+    repeated = set()
+    for r in results:
+        if r["kind"] == "facts":
+            kind = r["id"].split(":")[1]
+            repeated |= {(page, INFOBOX_SECTION[kind]) for page in (r["title"], f"Guide : {r['title']} strategies")}
+    return [r for r in results
+            if r["kind"] == "facts" or not any(r["title"] == page and section in r["text"] for page, section in repeated)]
+
+
+def build_messages(question, results, lookup=False):
     user = f"Sources:\n\n{format_sources(results)}\n\nQuestion: {question}"
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    system = SYSTEM_PROMPT + (LOOKUP_RULES if lookup else "")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def cited_numbers(answer, count):
@@ -331,6 +371,10 @@ def ask(question, searcher, client, model, args, planner=None, book=None):
         results = searcher.search(question, k=args.k, mode=args.mode, history=args.history)
         if book is not None:  # resolved stats/drops/recipes first, then the chunks
             results = book.for_question(question) + results
+    # plain drops/stats lookups: no reasoning, one source to copy from (§47-48)
+    lookup = args.fast_lookups and args.think is not True and is_lookup(results)
+    if lookup:
+        results = lookup_sources(results)
     if args.show_sources or args.dry_run:
         include = wants_history(question) if args.history is None else args.history
         print(f"{DIM}retrieved {len(results)} chunks (history {'included' if include else 'left out'}):{RESET}")
@@ -340,13 +384,15 @@ def ask(question, searcher, client, model, args, planner=None, book=None):
     if not results:
         print("No matching wiki excerpts found.")
         return
-    messages = build_messages(question, results)
+    messages = build_messages(question, results, lookup)
     if args.dry_run:
         for m in messages:
             print(f"----- {m['role']} -----\n{m['content']}\n")
         return
 
-    answer = stream_answer(client, model, messages, args.think, args.temperature)
+    if lookup:
+        model = pick_model(client, think=False)
+    answer = stream_answer(client, model, messages, False if lookup else args.think, args.temperature)
     cited = cited_numbers(answer, len(results))
     print(f"\n{DIM}Sources (Terraria Wiki, CC BY-NC-SA 4.0):{RESET}")
     shown = cited or range(1, len(results) + 1)
@@ -385,6 +431,8 @@ def main():
                     help="let the model search the local index several times before answering (agent.py)")
     ap.add_argument("--no-facts", dest="facts", action="store_false",
                     help="don't add fact sources (NPC stats, drops, recipes from facts.py)")
+    ap.add_argument("--no-fast-lookups", dest="fast_lookups", action="store_false",
+                    help="reason on drops/stats lookups too (by default they are answered without reasoning)")
     add_logging_args(ap)
     args = ap.parse_args()
     setup_logging(args)

@@ -119,3 +119,29 @@ def test_model_for(monkeypatch, env, think, model):
     """Reasoning at temperature 0 looped on up to a third of the questions."""
     monkeypatch.setattr(ask, "LLM_MODEL", env)
     assert ask.model_for(think) == model
+
+
+@pytest.mark.parametrize("ids, lookup", [
+    (["facts:drops:King Slime", "King Slime#ab12"], True),
+    (["facts:stats:Plantera"], True),
+    (["facts:recipe:Terra Blade"], False),                                   # recipes keep reasoning
+    (["facts:stats:Plantera", "facts:recipe:Terra Blade"], False),
+    (["facts:drops:Queen Slime", "facts:progression:Queen Slime"], False),  # not a plain lookup
+    (["facts:conditions:Nurse"], False),
+    (["King Slime#ab12"], False),                                            # no fact source at all
+])
+def test_is_lookup(ids, lookup):
+    results = [{"id": i, "kind": "facts" if i.startswith("facts:") else "content"} for i in ids]
+    assert ask.is_lookup(results) is lookup
+    assert ("facts\" answers" in ask.build_messages("q", [], lookup)[0]["content"]) is lookup
+
+
+def test_lookup_sources_drop_the_repeated_infobox():
+    results = [
+        {"id": "facts:drops:King Slime", "kind": "facts", "title": "King Slime", "text": "King Slime > drops"},
+        {"id": "King Slime#1", "kind": "content", "title": "King Slime", "text": "Infobox: King Slime\n[Drops]\n- Royal Delight"},
+        {"id": "Guide#1", "kind": "content", "title": "Guide : King Slime strategies", "text": "Infobox\n[Drops]\n- Solidifier"},
+        {"id": "King Slime#2", "kind": "content", "title": "King Slime", "text": "King Slime > Tips"},
+        {"id": "Slimes#1", "kind": "content", "title": "Slimes", "text": "[Drops]\n- Gel"},  # another page: kept
+    ]
+    assert [r["id"] for r in ask.lookup_sources(results)] == ["facts:drops:King Slime", "King Slime#2", "Slimes#1"]
