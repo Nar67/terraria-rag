@@ -235,13 +235,14 @@ def finish_after_reasoning(model, messages, reasoning, on_answer, temperature=No
 
 
 def generate(client, model, messages, think, temperature=None, seed=None, max_tokens=None,
-             on_reasoning=lambda text: None, on_answer=lambda text: None):
+             on_reasoning=lambda text: None, on_answer=lambda text: None, budget=None):
     """One answer, streamed through the callbacks; returns
     {"answer", "cut_off", "budget_forced"}.
 
     think: True/False to switch reasoning on/off through the chat template,
     None to send nothing and leave it to the server. Reasoning longer than
-    REASONING_BUDGET is stopped and the model is made to answer (see above).
+    REASONING_BUDGET (or `budget`, for experiments) is stopped and the model
+    is made to answer (see above).
     """
     sampling = {} if temperature is None else {"temperature": temperature}
     if seed is not None:  # repeatable runs with a sampling model
@@ -266,7 +267,7 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
     # Some servers send reasoning in a separate field, others inline between
     # <think> tags; either way it is kept out of the answer.
     tags = ThinkFilter(got_reasoning, got_answer)
-    budget = None if think is False else REASONING_BUDGET
+    budget = None if think is False else (budget or REASONING_BUDGET)
     for event in stream:
         if not event.choices:
             continue

@@ -100,15 +100,18 @@ def fact_found(fact, answer):
     return any(alt.strip().lower() in answer.lower() for alt in fact.split("|"))
 
 
-def ask_model(question, results, client, model, think=None, temperature=None, max_tokens=None, seed=None):
+def ask_model(question, results, client, model, think=None, temperature=None, max_tokens=None, seed=None,
+              budget=None):
     """The model's answer (reasoning left out) and whether the reasoning budget
     had to force it, through the same code path as ask.py.
 
     temperature None: the model's own setting. max_tokens: output cap including
-    reasoning; None uses ask.py's cap. seed: repeatable runs with a sampling model."""
+    reasoning; None uses ask.py's cap. seed: repeatable runs with a sampling model.
+    budget: reasoning budget; None uses ask.py's REASONING_BUDGET."""
     from ask import build_messages, generate  # only needed with --answers
 
-    result = generate(client, model, build_messages(question, results), think, temperature, seed, max_tokens)
+    result = generate(client, model, build_messages(question, results), think, temperature, seed, max_tokens,
+                      budget=budget)
     if result["budget_forced"]:
         log.info(f"reasoning budget reached, answer forced: {question[:60]}")
     if result["cut_off"]:
@@ -188,6 +191,8 @@ def main():
     ap.add_argument("--max-tokens", type=int,
                     help="with --answers: output cap including reasoning (default: ask.py's, 1024 / 4096). "
                          "Overrides the Modelfile's num_predict for these requests.")
+    ap.add_argument("--budget", type=int,
+                    help="with --answers: reasoning budget in tokens (default: ask.py's REASONING_BUDGET, 3072)")
     ap.add_argument("--no-facts", dest="facts", action="store_false",
                     help="don't add fact sources (NPC stats, drops, recipes from facts.py)")
     ap.add_argument("--save", type=Path, help="write all results to this JSON file")
@@ -249,7 +254,8 @@ def main():
                 answer_started = time.time()
                 row["answer"], row["budget_forced"] = ask_model(
                     q["question"], results, client, model, args.think,
-                    None if args.temperature == "model" else float(args.temperature), args.max_tokens, args.seed)
+                    None if args.temperature == "model" else float(args.temperature), args.max_tokens, args.seed,
+                    args.budget)
             except Exception as e:
                 from ask import explain
                 message = explain(e)
@@ -284,7 +290,7 @@ def main():
     print(summarise(rows, args.answers))
     if args.save:
         args.save.parent.mkdir(parents=True, exist_ok=True)
-        args.save.write_text(json.dumps({"mode": args.mode, "k": args.k, "tuning": settings, "rows": rows},
+        args.save.write_text(json.dumps({"mode": args.mode, "k": args.k, "tuning": settings, "budget": args.budget, "rows": rows},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
         log.info(f"saved results to {args.save}")
 
