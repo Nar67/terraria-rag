@@ -1,0 +1,72 @@
+from types import SimpleNamespace
+
+import openai
+import pytest
+from fastapi.testclient import TestClient
+
+import api
+
+RESULTS = [
+    {"id": "facts:drops:King Slime", "kind": "facts", "title": "King Slime", "url": "https://w/King_Slime",
+     "sections": ["King Slime", "King Slime: drops (from the wiki)"], "text": "King Slime > drops"},
+    {"id": "King Slime#1", "kind": "content", "title": "King Slime", "url": "https://w/King_Slime",
+     "sections": ["King Slime > Tips"], "text": "King Slime > Tips\nUse platforms."},
+    {"id": "Slime#1", "kind": "content", "title": "Slime", "url": "https://w/Slime",
+     "sections": ["Slime"], "text": "Slime\nSlimes are enemies."},
+]
+
+
+@pytest.fixture
+def client(monkeypatch):
+    collection = SimpleNamespace(
+        get=lambda include: {"metadatas": [{"title": "King Slime", "url": "https://w/King_Slime"},
+                                           {"title": "King Slime", "url": "https://w/King_Slime"},
+                                           {"title": "Slime", "url": "https://w/Slime"}]},
+        metadata={"build": "b1", "model": "bge"}, count=lambda: 3)
+    models = SimpleNamespace(list=lambda: SimpleNamespace(data=[SimpleNamespace(id="m")]))
+    monkeypatch.setattr(api, "state", {"searcher": SimpleNamespace(collection=collection), "book": None,
+                                       "client": SimpleNamespace(models=models)})
+    monkeypatch.setattr(api, "prepare", lambda q, searcher, book, **kw: (RESULTS, True))
+    monkeypatch.setattr(api, "pick_model", lambda client, think=None: "qwen-test")
+    return TestClient(api.app)
+
+
+def answer_with(monkeypatch, text):
+    monkeypatch.setattr(api, "generate", lambda client, model, messages, think:
+                        {"answer": text, "budget_forced": False, "cut_off": False})
+
+
+def test_ask_answered(client, monkeypatch):
+    answer_with(monkeypatch, "King Slime drops the Royal Gel in Expert Mode [1].\nUse platforms to dodge it [2].")
+    r = client.post("/v1/ask", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "answered" and body["lookup"] is True and body["model"] == "qwen-test"
+    assert [s["cited"] for s in body["sources"]] == [True, True, False]
+    assert body["signals"] == {"title_named": True, "fact_sources": ["drops"], "citation_coverage": 1.0, "cited": [1, 2]}
+    assert body["closest_pages"] == [] and "CC BY-NC-SA" in body["license"]
+
+
+def test_ask_not_found_lists_closest_pages(client, monkeypatch):
+    answer_with(monkeypatch, "The provided wiki excerpts don't cover the Crystal Dragon.")
+    body = client.post("/v1/ask", json={"question": "How do I summon the Crystal Dragon?"}).json()
+    assert body["status"] == "not_found"
+    assert body["closest_pages"] == [{"title": "King Slime", "url": "https://w/King_Slime"},
+                                     {"title": "Slime", "url": "https://w/Slime"}]
+
+
+def test_ask_validates_and_reports_a_down_model_server(client, monkeypatch):
+    assert client.post("/v1/ask", json={"question": "?"}).status_code == 422   # too short
+
+    def down(*a, **kw):
+        raise openai.APIConnectionError(request=None)
+    monkeypatch.setattr(api, "generate", down)
+    r = client.post("/v1/ask", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 503
+
+
+def test_documents_and_health(client):
+    docs = client.get("/v1/documents", params={"q": "slime", "limit": 1}).json()
+    assert docs["total"] == 2 and docs["pages"] == [{"title": "King Slime", "url": "https://w/King_Slime", "chunks": 2}]
+    health = client.get("/v1/health").json()
+    assert health["status"] == "ok" and health["index"] == {"build": "b1", "embedding_model": "bge", "chunks": 3}

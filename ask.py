@@ -352,6 +352,20 @@ def stream_answer(client, model, messages, think, temperature):
     return result["answer"]
 
 
+def prepare(question, searcher, book=None, k=8, mode="hybrid", history=None, fast_lookups=True, think=None):
+    """The sources for a question, as the model will see them, and whether it
+    is a fast lookup: search, resolved fact sources first (facts.py), then for
+    plain drops/stats lookups the one-source cut (§47-48). Shared by the CLI
+    and the API (api.py)."""
+    results = searcher.search(question, k=k, mode=mode, history=history)
+    if book is not None:  # resolved stats/drops/recipes first, then the chunks
+        results = book.for_question(question) + results
+    lookup = fast_lookups and think is not True and is_lookup(results)
+    if lookup:
+        results = lookup_sources(results)
+    return results, lookup
+
+
 def ask(question, searcher, client, model, args, planner=None, book=None):
     """Answer one question. planner: the model that chooses searches in --agent
     mode. book: the FactBook (facts.py), None with --no-facts."""
@@ -365,14 +379,13 @@ def ask(question, searcher, client, model, args, planner=None, book=None):
         results, _ = research(question, searcher, client, planner, k=args.k, history=args.history,
                               on_search=show_search, facts=book)
         print()
+        # plain drops/stats lookups: no reasoning, one source to copy from (§47-48)
+        lookup = args.fast_lookups and args.think is not True and is_lookup(results)
+        if lookup:
+            results = lookup_sources(results)
     else:
-        results = searcher.search(question, k=args.k, mode=args.mode, history=args.history)
-        if book is not None:  # resolved stats/drops/recipes first, then the chunks
-            results = book.for_question(question) + results
-    # plain drops/stats lookups: no reasoning, one source to copy from (§47-48)
-    lookup = args.fast_lookups and args.think is not True and is_lookup(results)
-    if lookup:
-        results = lookup_sources(results)
+        results, lookup = prepare(question, searcher, book, args.k, args.mode, args.history,
+                                  args.fast_lookups, args.think)
     if args.show_sources or args.dry_run:
         include = wants_history(question) if args.history is None else args.history
         print(f"{DIM}retrieved {len(results)} chunks (history {'included' if include else 'left out'}):{RESET}")
