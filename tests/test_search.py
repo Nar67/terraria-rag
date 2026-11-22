@@ -58,3 +58,15 @@ def test_rerank_reorders_the_fused_candidates():
     assert fused == ["A#1", "B#1"]                         # rerank off: fused order, unchanged
     assert [r["id"] for r in reranked] == ["B#1", "C#1"]   # rerank on: best matches of the pool
     assert reranked[0]["rerank"] == 2
+
+
+def test_dedup_skips_copied_chunks():
+    infobox = "Infobox: King Slime\n[Drops]\n- Royal Gel 100%\n- Slime Staff 3.33%\n- Ninja Hood 33%"
+    texts = {"King Slime#1": "King Slime\n" + infobox,
+             "Guide : King Slime strategies#1": "Guide : King Slime strategies\n" + infobox,  # transcluded copy
+             "King Slime#2": "King Slime > Tips\nUse platforms to dodge its jumps."}
+    s = fake_searcher(texts)
+    plain = [r["id"] for r in s.search("king slime drops", k=2, spell_cutoff=0, dedup=0)]
+    dedup = [r["id"] for r in s.search("king slime drops", k=2, spell_cutoff=0)]  # on by default
+    assert plain == ["King Slime#1", "Guide : King Slime strategies#1"]
+    assert dedup == ["King Slime#1", "King Slime#2"]  # the copy is skipped, the next chunk comes in

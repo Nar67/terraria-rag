@@ -44,7 +44,10 @@ RRF_K = 60  # the usual constant; larger values flatten the gap between ranks
 # hybrid k=8 went from 93% to 100% of questions with all evidence retrieved
 # and MRR 0.69 -> 0.83. Trivia down-weighting made no difference, so it is off.
 TUNING = {"pool": 100, "vector_weight": 2.0, "title_boost": 0.5, "trivia_weight": 1.0,
-          "title_max_share": 0.10, "spell_cutoff": 0.85}
+          "title_max_share": 0.10, "spell_cutoff": 0.85,
+          # skip chunks that copy one already picked (transcluded infoboxes,
+          # shared sections); 0 = off (DEVLOG §53)
+          "dedup": 0.9}
 
 # Questions about versions or changes are the ones History chunks can answer.
 HISTORY_WORDS = re.compile(
@@ -68,6 +71,20 @@ def titles_in_query(query, titles):
     found = [t for t in titles if normalize(t) and f" {normalize(t)} " in q]
     return {t for t in found
             if not any(o != t and f" {normalize(t)} " in f" {normalize(o)} " for o in found)}
+
+
+def shingles(text, n=5):
+    """Word 5-grams of a chunk's body (its first line, the section path that
+    names the page, left out), for spotting copied text."""
+    body = text.split("\n", 1)[1] if "\n" in text else text
+    words = re.findall(r"[a-z0-9]+", body.lower())
+    return {tuple(words[i:i + n]) for i in range(max(1, len(words) - n + 1))}
+
+
+def is_copy(a, b, threshold):
+    """Whether one chunk's 5-grams are (almost) all in the other: a copied
+    infobox or section (DEVLOG §53), not just a similar-looking table."""
+    return len(a & b) >= threshold * max(1, min(len(a), len(b)))
 
 
 def wants_history(query):
@@ -168,7 +185,7 @@ class Searcher:
 
     def search(self, query, k=8, mode="hybrid", history=None, pool=None,
                vector_weight=None, title_boost=None, trivia_weight=None, title_max_share=None,
-               spell_cutoff=None, rerank=None, rerank_pool=20):
+               spell_cutoff=None, rerank=None, rerank_pool=20, dedup=None):
         """Top k chunks for a query, best first.
 
         history: True/False to include History chunks or not, None to decide
@@ -186,6 +203,9 @@ class Searcher:
         rerank         a cross-encoder model name (fastembed): re-scores the
                        top rerank_pool fused candidates against the query and
                        keeps the best k (DEVLOG §52); None = fused order
+        dedup          skip a chunk whose text is a copy (this share of its
+                       word 5-grams) of one already picked, and take the next
+                       candidate instead (DEVLOG §53); 0 = off
         """
         pool = TUNING["pool"] if pool is None else pool
         vector_weight = TUNING["vector_weight"] if vector_weight is None else vector_weight
@@ -193,6 +213,7 @@ class Searcher:
         trivia_weight = TUNING["trivia_weight"] if trivia_weight is None else trivia_weight
         title_max_share = TUNING["title_max_share"] if title_max_share is None else title_max_share
         spell_cutoff = TUNING["spell_cutoff"] if spell_cutoff is None else spell_cutoff
+        dedup = TUNING["dedup"] if dedup is None else dedup
         if spell_cutoff:
             query, fixes = self.correct_spelling(query, spell_cutoff)
             if fixes:
@@ -235,6 +256,16 @@ class Searcher:
             candidates = order[:max(rerank_pool, k)]
             rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates])))
             order = sorted(candidates, key=rerank_scores.get, reverse=True)
+        if dedup:
+            picked, kept = [], []
+            for cid in order:
+                grams = shingles(by_id[cid][0])
+                if not any(is_copy(grams, g, dedup) for g in picked):
+                    picked.append(grams)
+                    kept.append(cid)
+                if len(kept) == k:
+                    break
+            order = kept
         results = []
         for cid in order[:k]:
             doc, meta = by_id[cid]
