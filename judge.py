@@ -320,7 +320,7 @@ def main():
                                      load_sources(collection, row["retrieved"]), think)
             v = row["judge"]
             if "error" in v:
-                print(f"{progress.step()} ERR {row['id']:<26} {v['error']}")
+                print(f"{progress.step()} ERR {row['id']:<26} {v['error']}", flush=True)
                 continue
             bad = [f"{c['claim']}   [{why_unsupported(c)}]" for c in v["claims"] if not c["supported"]]
             mark = "ok " if v["faithful"] and v["correct"] else "BAD"
@@ -330,6 +330,7 @@ def main():
                 print(f"    unsupported: {claim}")
             if args.show:
                 print(f"    coverage: {v['coverage']}")
+            sys.stdout.flush()  # live progress when the output goes to a log file
             log.debug(f"{n}/{len(rows)}")
     except Exception as e:
         message = explain(e)
