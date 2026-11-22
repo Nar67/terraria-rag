@@ -2,6 +2,8 @@
 
 Answer Terraria questions with RAG over the [Terraria Wiki](https://terraria.wiki.gg), using a local model.
 
+**[Case study](docs/CASE_STUDY.md):** what was built, how it's measured (98% right page, ≥ ~89% supported citations on a 141-question set), and what didn't work.
+
 - `download.py` downloads the wiki into `text/` as Markdown (`uv run download.py --limit 20` for a quick test).
 - `extract.py` converts a wiki page's HTML to Markdown (`uv run extract.py samples/*.html -o /tmp/out`).
 - `chunk.py` splits the pages into chunks of at most 512 bge tokens, written to `chunks.jsonl` (`uv run chunk.py`).

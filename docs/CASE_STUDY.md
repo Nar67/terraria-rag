@@ -1,0 +1,122 @@
+# terraria-rag: a measured RAG system over the Terraria Wiki
+
+*As of 2026-11-22*
+
+## Summary
+
+A RAG system that answers Terraria questions from the Terraria Wiki with a local 9B model, and a measurement setup that tells me which changes actually help. On a 141-question golden set it finds the right wiki page 98% of the time, 79% of answers are judged fully faithful to their sources, 94% answer the question fully, and at least ~89% of citations are supported by the source they point to.
+
+| Measure (baseline `defaults-v2`) | Value |
+| --- | --- |
+| Questions in the golden set | 141 (9 out of scope) |
+| Right wiki page in the top 8 | 98% |
+| Expected facts present in the answer | 95% |
+| Judged faithful / fully answered | 79% / 94% |
+| Citations supported by their cited source | ≥ ~89% |
+| Out-of-scope questions refused | 9 of 9 |
+| Full eval run (141 questions) | 61 min, median 25 s per answer |
+
+The main lesson: most of the gains came from fixing data the model misread, and about half of what I tried didn't help. Both are documented below with numbers.
+
+**Try it:** with Ollama running, `uv run ask.py "What does King Slime drop?" --show-sources`, or start the API and dashboard with `docker compose up --build` (setup in the [README](../README.md)).
+
+## Problem and constraints
+
+Answer player questions ("What does King Slime drop in Expert Mode?", "What should I do after beating Skeletron?") using only the Terraria Wiki, with a citation for every fact and an honest "not in the wiki" when it isn't there.
+
+- **Local only:** Qwen3.5-9B (Q4_K_M) on Ollama, on an AMD RX 6950 XT (16 GB, Vulkan). No cloud APIs, so every speed and quality gain had to come from the pipeline, not a bigger model.
+- **Corpus:** 4,107 wiki pages, downloaded once at 1 request per second and kept as HTML so everything downstream can be rebuilt offline.
+- **Measured, not guessed:** every change is compared against a baseline on the same questions. Runs are deterministic at a fixed seed, so only questions whose input changed need re-running.
+
+## Architecture
+
+![Answers come from wiki chunks plus parsed facts, on one local model](architecture.png)
+
+The wiki is processed once into chunks, a hybrid index and parsed infobox facts. Each question gets fact sources first and wiki chunks after; the same pipeline serves the CLI, a FastAPI service and a Streamlit dashboard, all runnable with Docker or Podman Compose.
+
+## Retrieval
+
+Retrieval is close to its ceiling: the right page is in the top 8 for 98% of questions. On today's question set, dense-only search does as well as hybrid; keyword-only is clearly worse.
+
+| Search mode (k = 8) | Right page | MRR | Expected evidence found |
+| --- | --- | --- | --- |
+| Hybrid (vector × 2 + BM25, reciprocal rank fusion) | 98% | 0.86 | 98% |
+| Dense only (bge-small) | 100% | 0.87 | 97% |
+| Keyword only (BM25) | 90% | 0.78 | 89% |
+
+Earlier in the project, hybrid beat dense-only clearly (95% vs 88% right page). The gap closed as wiki-specific fixes landed, which now carry most of the weight:
+
+- **Title boost:** pages whose title appears in the question get a bonus; generic titles like "Hardmode" are exempt.
+- **Fact sources:** for drops, stats, recipes, spawn conditions and progression, structured facts parsed from the wiki's infobox tables go first in the prompt, resolved to the game mode asked about.
+- **Search-time deduplication:** strategy-guide pages copy boss infoboxes word for word, which wasted 18 prompt slots across 16 questions; copies are now skipped when filling the top 8.
+- **Part-title demotion:** "Wizard" in "Where can I find the Rune Wizard?" pulled in the Wizard NPC's page; pages named only as part of a longer title are now down-weighted ("Plantera's Bulb" still keeps Plantera).
+
+Hybrid stays the default for now: dense-only's edge is 2 questions (two multi-page progression questions hybrid misses), which is within run-to-run noise until a second-seed run can measure it.
+
+A cross-encoder reranker was tested and rejected; see Negative results.
+
+## Generation and trust
+
+The answer prompt allows only the numbered sources, asks for a [n] citation after every fact, and requires "the wiki excerpts don't cover it" when they don't. The biggest single quality gain came from fact sources: on the 26 drops, stats and crafting questions, judged faithfulness rose from 75% to 88%.
+
+- **Fact sources over raw infoboxes.** The wiki's infobox lists every game mode at once; the fact source gives only the asked mode. It also fixed a real error: the wiki writes a later boss form's health as "21000/42000", which the model read as single player / multiplayer. Every run before the fix answered Plantera's Expert health wrong, and neither the fact check nor the judge noticed.
+- **Fast lookups.** Plain drops and stats questions are answered without reasoning, from the fact source alone: 15 questions went from 8.1 to 1.9 minutes with flat quality.
+- **Support signals, not a confidence %.** I tested cheap signals against answer quality. None predicted a good answer well (top-chunk similarity AUC 0.42, citation coverage 0.50; best: a page named in the question, 0.67), so each answer carries a transparent breakdown instead of a made-up percentage.
+- **Structured "I don't know".** When the model refuses, the response lists the closest pages found. All 9 out-of-scope questions are refused, with no false refusals among the 131 answerable ones.
+
+## Evaluation
+
+Every change was measured with a paired comparison against a baseline on the same questions, and the LLM judge is treated as a coarse signal because I measured how much it can be trusted.
+
+- **Golden set:** 141 hand-written questions across 26 categories (lookups, progression, multi-page, misspellings, 9 out of scope), each with expected facts, evidence strings and known-mistake checks.
+- **Paired statistics:** `compare.py` reports better/worse counts per question, McNemar's exact test for pass/fail and bootstrap intervals for graded metrics. Most single changes were not significant on their own, which kept me from over-reading small gains.
+- **Judge reliability:** against 62 hand labels, the 9B judge agrees with me on faithfulness at kappa ~0.3. Larger judges (Gemma 4 26B, Qwen3.6-27B) were no better. Its misses are comparison errors, such as quoting a passage that leaves out a condition.
+- **Citation accuracy:** a separate checker looks at each cited sentence against only the sources it cites, with the quote verified in code. Calibrated on 42 hand labels (kappa 0.43), it finds at least ~89% of citations supported. The checker's own false-alarm rate (~15%) is higher than the 11% it flags, so the true share may be close to 100%.
+- **A side finding:** 9 of 12 sentences behind claims the whole-answer judge flagged turned out to be supported by their own citations. The finer-grained check is more trustworthy, even with the same model. *(These 12 labels are still awaiting a second check.)*
+
+## Speed
+
+A full run went from 72 to 61 minutes (median answer 31 to 25 seconds) with flat quality. Timing showed reasoning takes 77% of the time, and the slowest answers were simple lookups where the model re-checked confusing sources.
+
+- **Fixing the data the model loops on:** mode-labelled stats, the later-form health text, and marking fact sources as authoritative cut the run by 14%.
+- **Fast lookups:** no reasoning for plain drops and stats questions saved about 6 more minutes per run.
+- **Not kept:** a tighter reasoning cap (−29% time, but answers got sloppier), blocking "Wait" tokens on llama.cpp (−19% time, but less complete), and switching engines (no faster at 77 tokens/s, and answers were worse).
+
+## Negative results
+
+About half of what I tried was measured and dropped. Each one narrowed down where the real problems were. Answer-quality numbers here come from the baseline of their time, some on a subset of questions, so they don't line up with the summary's figures.
+
+| Tried | Measured effect | Why it was dropped |
+| --- | --- | --- |
+| Cross-encoder rerankers (MiniLM, bge-reranker-base, bge-reranker-v2-m3) | MRR 0.86 → 0.78–0.81; evidence 98% → 94–95% (full set) | Trained on web prose: they push out the wiki tables and item lists that hold the answers |
+| Larger judge models (Gemma 4 26B, Qwen3.6-27B) | Faithfulness kappa 0.26–0.31 vs 0.30 (62 hand labels) | Size isn't the judge's problem; its misses are comparison errors |
+| Reasoning cap 3,072 → 1,536 tokens | −29% time; faithful 77 → 74% (full set, earlier baseline) | Cut-off reasoning spilled into the answer |
+| Faster decoding: llama.cpp instead of Ollama, and blocking "Wait" tokens | Same 77 tokens/s, faithful 90 → 65% (20 questions); blocking: −19% time, fully answered 85 → 65% | No speed gain from the engine, and without re-checking, answers stopped before covering everything |
+
+Three smaller judge and prompt experiments were also dropped: MiniCheck as a second judge, a claim-in-answer check for the judge, and bracketing "two of the following" drop groups.
+
+## Deviations from the guide, and lessons
+
+The project follows Project 6 of the BASWE guide, with deliberate changes where the constraints or the data argued for them.
+
+| Guide suggests | Here | Why |
+| --- | --- | --- |
+| GPT-4o or Claude Sonnet | Qwen3.5-9B, local | Local-only constraint; forces gains to come from the pipeline |
+| OpenAI text-embedding-3-small | bge-small via fastembed (ONNX, CPU) | Local, small, and dense retrieval reaches 100% right page anyway |
+| LangChain text splitters | Own structure-aware chunker (section paths, 512 tokens) | Wiki pages are structured; section paths name the page in every chunk |
+| Cross-encoder reranker | None (tested, rejected) | Every reranker lowered retrieval quality on wiki tables |
+| A confidence score | Support signals + status | No cheap signal predicted correctness |
+
+- **Read the data the model reads.** The largest gains came from finding sources the model misreads (unlabelled modes, "21000/42000" health, copied infoboxes), not from prompt tweaks or bigger models.
+- **Measure the measuring stick.** Knowing the judge sits at kappa ~0.3 changed how I read every result.
+- **Deterministic runs make experiments cheap.** Re-running only the questions whose input changed reproduced a full run byte for byte for 140 of 141 answers.
+
+## Limitations and next steps
+
+The system is reliable on single-page questions; multi-step questions and the evaluation's own precision are the main gaps.
+
+- **Multi-step questions:** "What should I do after beating Skeletron?" never retrieves the Dungeon loot, because the question doesn't name it. An opt-in agent mode exists but isn't the default.
+- **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge (extract claims, then verify each against its excerpt section) is the next method to try.
+- **Run-to-run noise:** not yet measured with a second seed.
+- **Chunking comparison:** only the structure-aware chunker has been measured; fixed-size and semantic chunking are untested.
+- **Service gaps:** the API has no ingest endpoint or streaming yet; CI is not set up.
