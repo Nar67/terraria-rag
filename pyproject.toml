@@ -19,6 +19,9 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+ui = [
+    "streamlit>=1.67.0",
+]
 
 [tool.pytest.ini_options]
 # The scripts live in the project root and import each other by module name.

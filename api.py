@@ -7,7 +7,8 @@
 Endpoints:
 - POST /v1/ask        answer, status, support signals (signals.py), numbered
                       sources with a "cited" flag; closest pages when the
-                      answer is "not found"
+                      answer is "not found"; mode = hybrid / vector / bm25
+- POST /v1/search     the sources only, no model (compare search modes)
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
 - GET  /v1/health     index build and whether the model server answers
@@ -38,6 +39,7 @@ class AskRequest(BaseModel):
     k: int = Field(8, ge=1, le=20, description="wiki chunks given to the model")
     think: bool | None = Field(None, description="reasoning on/off; None = default (on, off for fast lookups)")
     history: bool | None = Field(None, description="include History (changelog) chunks; None = decide from the question")
+    mode: Literal["hybrid", "vector", "bm25"] = Field("hybrid", description="search: hybrid (default), dense-only or keyword-only")
 
 
 class Source(BaseModel):
@@ -46,7 +48,21 @@ class Source(BaseModel):
     section: str
     url: str
     kind: Literal["content", "history", "facts"]
-    cited: bool
+    cited: bool = False
+
+
+class SearchRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    k: int = Field(8, ge=1, le=20)
+    history: bool | None = None
+    mode: Literal["hybrid", "vector", "bm25"] = "hybrid"
+
+
+class SearchResponse(BaseModel):
+    question: str
+    mode: str
+    lookup: bool
+    sources: list[Source]
 
 
 class Signals(BaseModel):
@@ -106,7 +122,8 @@ app = FastAPI(title="terraria-rag", version="1.0",
 def ask(req: AskRequest):
     s = load()
     started = time.time()
-    results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, history=req.history, think=req.think)
+    results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode, history=req.history,
+                              think=req.think)
     if not results:
         raise HTTPException(404, "no matching wiki excerpts found")
     think = False if lookup else req.think
@@ -125,6 +142,17 @@ def ask(req: AskRequest):
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
         lookup=lookup, model=model, seconds=round(time.time() - started, 1),
         budget_forced=out["budget_forced"], cut_off=out["cut_off"])
+
+
+@app.post("/v1/search", response_model=SearchResponse)
+def search(req: SearchRequest):
+    """The sources /v1/ask would give the model, without asking it: cheap, for
+    comparing search modes (the dashboard's hybrid vs dense-only view)."""
+    s = load()
+    results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode, history=req.history)
+    return SearchResponse(question=req.question, mode=req.mode, lookup=lookup,
+                          sources=[Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"])
+                                   for n, r in enumerate(results, 1)])
 
 
 @app.get("/v1/documents")

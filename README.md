@@ -9,7 +9,8 @@ Answer Terraria questions with RAG over the [Terraria Wiki](https://terraria.wik
 - `search.py` searches them: vector, BM25 or hybrid (`uv run search.py "how do I summon the Eye of Cthulhu"`).
 - `ask.py` answers questions with the local model from the top chunks, citing wiki pages (`uv run ask.py "how do I summon the Eye of Cthulhu"`).
 - `eval.py` scores retrieval (and, with `--answers`, model answers) on the questions in `eval/questions.jsonl` (`uv run eval.py`).
-- `api.py` serves the same pipeline over HTTP (`uv run uvicorn api:app --host 127.0.0.1 --port 8000`): `POST /v1/ask` returns the answer, its status (answered / partial / not found), support signals and numbered sources; `GET /v1/documents` lists the indexed pages; `GET /v1/health` checks the index and the model server. Interactive docs at `/docs`.
+- `api.py` serves the same pipeline over HTTP (`uv run uvicorn api:app --host 127.0.0.1 --port 8000`): `POST /v1/ask` returns the answer, its status (answered / partial / not found), support signals and numbered sources; `GET /v1/documents` lists the indexed pages; `GET /v1/health` checks the index and the model server. Interactive docs at `/docs`; `POST /v1/search` returns the sources only, to compare search modes.
+- `dashboard.py` is a Streamlit page on top of the API (`uv run --group ui streamlit run dashboard.py`, API at `RAG_API_URL`, default `http://127.0.0.1:8000`): the answer with clickable citations, its status and support signals, the ranked sources, and hybrid vs dense-only retrieval side by side.
 
 Tests: `uv run pytest` (unit tests for the extraction, chunking, search, answer and eval logic).
 

@@ -26,7 +26,9 @@ def client(monkeypatch):
     models = SimpleNamespace(list=lambda: SimpleNamespace(data=[SimpleNamespace(id="m")]))
     monkeypatch.setattr(api, "state", {"searcher": SimpleNamespace(collection=collection), "book": None,
                                        "client": SimpleNamespace(models=models)})
-    monkeypatch.setattr(api, "prepare", lambda q, searcher, book, **kw: (RESULTS, True))
+    calls = []
+    monkeypatch.setattr(api, "prepare", lambda q, searcher, book, **kw: calls.append(kw) or (RESULTS, True))
+    api.prepare_calls = calls
     monkeypatch.setattr(api, "pick_model", lambda client, think=None: "qwen-test")
     return TestClient(api.app)
 
@@ -70,3 +72,12 @@ def test_documents_and_health(client):
     assert docs["total"] == 2 and docs["pages"] == [{"title": "King Slime", "url": "https://w/King_Slime", "chunks": 2}]
     health = client.get("/v1/health").json()
     assert health["status"] == "ok" and health["index"] == {"build": "b1", "embedding_model": "bge", "chunks": 3}
+
+
+def test_search_returns_sources_in_the_requested_mode(client):
+    r = client.post("/v1/search", json={"question": "What does King Slime drop?", "mode": "vector", "k": 5})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "vector" and [s["title"] for s in body["sources"]] == ["King Slime", "King Slime", "Slime"]
+    assert api.prepare_calls[-1]["mode"] == "vector" and api.prepare_calls[-1]["k"] == 5
+    assert client.post("/v1/search", json={"question": "x y z", "mode": "magic"}).status_code == 422
