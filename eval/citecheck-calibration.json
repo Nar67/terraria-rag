@@ -1,0 +1,12 @@
+{
+ "model": "qwen3.5-9b-rag",
+ "labels": 39,
+ "kappa": 0.4276729559748428,
+ "sensitivity": 0.8484848484848485,
+ "specificity": 0.6666666666666666,
+ "good": 33,
+ "bad": 6,
+ "n/a labels called n/a": 3,
+ "n/a labels": 3,
+ "good called n/a": 0
+}
