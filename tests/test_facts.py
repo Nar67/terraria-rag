@@ -129,6 +129,8 @@ def book(tmp_path):
     ("How do I craft Suspicious Looking Eyes?", ["facts:recipe:Suspicious Looking Eye"]),  # plural
     ("How do I beat King Slime?", []),                                   # no drops/stats/crafting word
     ("What does the Wall of Flesh drop?", []),                           # no facts for it
+    # what comes after a boss: its unlocks and next bosses, and its loot (§54)
+    ("What happens after I beat King Slime?", ["facts:progression:King Slime", "facts:drops:King Slime"]),
 ])
 def test_for_question(book, question, ids):
     assert [s["id"] for s in book.for_question(question)] == ids
@@ -240,3 +242,14 @@ def test_boss_list_and_progression_text(book):
     assert "Plantera: on the main path" in hardmode and "King Slime" not in hardmode
     after = book.progression("Skeletron")["text"]
     assert "- Skeletron unlocks something." in after and "- Queen Slime (Hardmode, optional)" in after
+
+
+def test_compact_drops_lists_each_item_once(book):
+    text = book.drops("King Slime", compact=True)["text"]
+    lines = [l for l in text.splitlines() if l.startswith("- ")]
+    names = [l[2:].split(":")[0] for l in lines]
+    assert len(names) == len(set(names))                  # each item once
+    assert "(chance per difficulty" in text
+    full = book.drops("King Slime")["text"]
+    assert len(text) < len(full)
+    assert book.drops("King Slime", "expert", compact=True)["text"] == book.drops("King Slime", "expert")["text"]  # a mode: unchanged

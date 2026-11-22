@@ -440,10 +440,19 @@ class FactBook:
                     break
         return found
 
-    def drops(self, name, mode=None):
+    def drops(self, name, mode=None, compact=False):
+        """Drops as a fact source. compact: one line per item with its chance
+        per difficulty, instead of a full list per difficulty (for progression
+        answers, where three lists made the model reason far longer, §54)."""
         boxes = [b for b in self.npcs.get(name.lower(), []) if b["drops"]]
         if not boxes:
             return None
+        if compact and not mode:
+            lines = []
+            for box in _distinct(boxes):
+                lines.append(f"{box['name']} drops (chance per difficulty; \"bag\" = in the Treasure Bag):")
+                lines.extend(_compact_drops(box))
+            return _source(boxes[0], "drops", "\n".join(lines))
         lines = []
         for box in _distinct(boxes):
             lines.append(f"{box['name']} drops ({_modes_label(mode)}):")
@@ -578,9 +587,14 @@ class FactBook:
         if (ASKS_WHATS_NEXT.search(question) or ASKS_PROGRESSION.search(question)) and not ASKS_WHY.search(question):
             for name in self.names_in(question):
                 sources.append(self.progression(name))
+                # answers about "what happens after" a boss nearly always list its
+                # loot; without this source the model rebuilt it from the raw
+                # all-modes infobox and other pages (Queen Slime credited with
+                # King Slime's drops, Queen Bee's modes mixed up, DEVLOG §54)
+                sources.append(self.drops(name, mode, compact=True))
         for name in self.names_in(question):
             if ASKS_DROPS.search(question):
-                sources.append(self.drops(name, mode))
+                sources.append(self.drops(name, mode, compact=True))
             if ASKS_STATS.search(question):
                 sources.append(self.stats(name, mode))
             if ASKS_RECIPE.search(question):
@@ -643,6 +657,34 @@ def _per_mode(values, mode):
     if len(distinct) == 1:
         return values.get("classic") or next(iter(values.values()), "?")
     return " / ".join(values.get(m, "-") for m in MODES) + " (Classic / Expert / Master)"
+
+
+def _short_group(group):
+    """'Two of the following 3 items will always be dropped' -> 'two of 3'."""
+    m = re.match(r"(\w+) of the following (\d+) items", group or "")
+    return f"{m[1].lower()} of {m[2]}" if m else (group or "")
+
+
+def _compact_drops(box):
+    """'- Hook of Dissonance: Classic 33.33%; Expert/Master 50% (bag)': each
+    item once, modes with the same chance merged, in first-seen order."""
+    per_item = {}
+    for d in box["drops"]:
+        name = d["item"] + (f" ({d['quantity']})" if d["quantity"] != "1" else "")
+        for m in MODES:
+            rate = d["rate"].get(m)
+            if rate is None:
+                continue
+            notes = [x for x in (_short_group(d["group"]), "bag" if d["from_treasure_bag"] else "", d["condition"]) if x]
+            per_item.setdefault(name, {})[m] = rate + (f" ({', '.join(notes)})" if notes else "")
+    lines = []
+    for name, rates in per_item.items():
+        merged = {}
+        for m in MODES:
+            if m in rates:
+                merged.setdefault(rates[m], []).append(m.capitalize())
+        lines.append(f"- {name}: " + "; ".join(f"{'/'.join(ms)} {r}" for r, ms in merged.items()))
+    return lines
 
 
 def _drop_list(box, mode):
