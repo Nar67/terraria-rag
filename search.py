@@ -47,7 +47,10 @@ TUNING = {"pool": 100, "vector_weight": 2.0, "title_boost": 0.5, "trivia_weight"
           "title_max_share": 0.10, "spell_cutoff": 0.85,
           # skip chunks that copy one already picked (transcluded infoboxes,
           # shared sections); 0 = off (DEVLOG §53)
-          "dedup": 0.9}
+          "dedup": 0.9,
+          # score factor for pages named only as part of a longer title in
+          # the question ("Wizard" in "Rune Wizard"); 1 = off (DEVLOG §56)
+          "part_title_weight": 0.5}
 
 # Questions about versions or changes are the ones History chunks can answer.
 HISTORY_WORDS = re.compile(
@@ -71,6 +74,21 @@ def titles_in_query(query, titles):
     found = [t for t in titles if normalize(t) and f" {normalize(t)} " in q]
     return {t for t in found
             if not any(o != t and f" {normalize(t)} " in f" {normalize(o)} " for o in found)}
+
+
+def part_titles(query, titles):
+    """Titles in the query only as part of a longer title there: "Wizard" in
+    "Where can I find the Rune Wizard?". Their pages are about something else
+    (the Wizard NPC, not the Rune Wizard enemy) and confuse answers (§56)."""
+    q = f" {normalize(query)} "
+    found = [t for t in titles if normalize(t) and f" {normalize(t)} " in q]
+
+    def core(t):  # "The Eye of Cthulhu" is no longer a name than "Eye of Cthulhu"
+        return re.sub(r"^(the|a|an) ", "", normalize(t))
+    def related(t, o):  # "Plantera's Bulb" belongs to Plantera: her page is about it
+        return core(o).startswith(core(t) + " s ")
+    return {t for t in found
+            if any(core(o) != core(t) and f" {core(t)} " in f" {core(o)} " and not related(t, o) for o in found)}
 
 
 def shingles(text, n=5):
@@ -148,6 +166,12 @@ class Searcher:
             query = re.sub(rf"\b{re.escape(wrong)}\b", right, query)
         return query, fixes
 
+    def all_titles(self):
+        """Every page title in the index (from the chunk ids)."""
+        if not hasattr(self, "_titles"):
+            self._titles = {cid.rsplit("#", 1)[0] for cid in self.bm25_ids}
+        return self._titles
+
     def title_share(self, title):
         """Share of chunks containing the title's rarest word (BM25 index statistics)."""
         if title not in self._share:
@@ -185,7 +209,7 @@ class Searcher:
 
     def search(self, query, k=8, mode="hybrid", history=None, pool=None,
                vector_weight=None, title_boost=None, trivia_weight=None, title_max_share=None,
-               spell_cutoff=None, rerank=None, rerank_pool=20, dedup=None):
+               spell_cutoff=None, rerank=None, rerank_pool=20, dedup=None, part_title_weight=None):
         """Top k chunks for a query, best first.
 
         history: True/False to include History chunks or not, None to decide
@@ -203,6 +227,8 @@ class Searcher:
         rerank         a cross-encoder model name (fastembed): re-scores the
                        top rerank_pool fused candidates against the query and
                        keeps the best k (DEVLOG §52); None = fused order
+        part_title_weight  score factor for pages named in the query only as
+                       part of a longer title ("Wizard" in "Rune Wizard")
         dedup          skip a chunk whose text is a copy (this share of its
                        word 5-grams) of one already picked, and take the next
                        candidate instead (DEVLOG §53); 0 = off
@@ -214,6 +240,7 @@ class Searcher:
         title_max_share = TUNING["title_max_share"] if title_max_share is None else title_max_share
         spell_cutoff = TUNING["spell_cutoff"] if spell_cutoff is None else spell_cutoff
         dedup = TUNING["dedup"] if dedup is None else dedup
+        part_title_weight = TUNING["part_title_weight"] if part_title_weight is None else part_title_weight
         if spell_cutoff:
             query, fixes = self.correct_spelling(query, spell_cutoff)
             if fixes:
@@ -244,6 +271,15 @@ class Searcher:
             for cid in scores:
                 if by_id[cid][1]["title"] in boosted:
                     scores[cid] += title_boost / (RRF_K + 1)
+        if part_title_weight != 1.0:
+            # candidates' titles plus every title that contains one of them, so
+            # "Wizard" is seen as part of "Rune Wizard" even when no Rune
+            # Wizard chunk is among the candidates
+            titles = {by_id[cid][1]["title"] for cid in scores}
+            parts = part_titles(query, titles | {t for t in self.all_titles() if any(f" {normalize(c)} " in f" {normalize(t)} " for c in titles)})
+            for cid in scores:
+                if by_id[cid][1]["title"] in parts:
+                    scores[cid] *= part_title_weight
         if trivia_weight != 1.0:
             for cid in scores:
                 sections = by_id[cid][1]["sections"].split(" | ")

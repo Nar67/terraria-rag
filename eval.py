@@ -181,6 +181,8 @@ def main():
     ap.add_argument("--spell-cutoff", type=float, help="similarity needed to correct an unknown word (0 = off)")
     ap.add_argument("--rerank", help="cross-encoder (fastembed name) re-scoring the top --rerank-pool fused chunks")
     ap.add_argument("--rerank-pool", type=int, help="fused candidates the reranker scores (default 20)")
+    ap.add_argument("--part-title-weight", type=float,
+                    help="score factor for pages named only as part of a longer title in the question (default 0.5, 1 = off)")
     ap.add_argument("--dedup", type=float, help="skip chunks that copy an already picked one: share of word 5-grams (default 0.9, 0 = off)")
     ap.add_argument("--questions", type=Path, default=QUESTIONS)
     ap.add_argument("--only", help="run one category or one question id")
@@ -236,7 +238,7 @@ def main():
             log.info(f"agent searches planned by {planner}")
 
     knobs = {name: getattr(args, name) for name in ("pool", "vector_weight", "title_boost", "trivia_weight", "title_max_share", "spell_cutoff",
-                                                    "rerank", "rerank_pool", "dedup")}
+                                                    "rerank", "rerank_pool", "dedup", "part_title_weight")}
     knobs = {name: value for name, value in knobs.items() if value is not None}
     settings = {**TUNING, **knobs}
     rows = []

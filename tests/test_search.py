@@ -44,6 +44,7 @@ def fake_searcher(texts):
         "ids": ids, "documents": [texts[i] for i in ids],
         "metadatas": [{"title": i.split("#")[0], "sections": i, "kind": "content", "url": "u"} for i in ids]})
     s.title_share = lambda title: 1.0
+    s.bm25_ids = ids
     return s
 
 
@@ -70,3 +71,26 @@ def test_dedup_skips_copied_chunks():
     dedup = [r["id"] for r in s.search("king slime drops", k=2, spell_cutoff=0)]  # on by default
     assert plain == ["King Slime#1", "Guide : King Slime strategies#1"]
     assert dedup == ["King Slime#1", "King Slime#2"]  # the copy is skipped, the next chunk comes in
+
+
+def test_part_titles():
+    from search import part_titles
+    titles = {"Wizard", "Rune Wizard", "Tim", "Eye", "Eye of Cthulhu"}
+    assert part_titles("Where can I find the Rune Wizard?", titles) == {"Wizard"}
+    assert part_titles("How do I summon the Eye of Cthulhu?", titles) == {"Eye"}
+    assert part_titles("When does the Wizard move in?", titles) == set()   # asked for itself: not demoted
+    # an article doesn't make a longer name: the boss page isn't "part of" the yoyo's
+    assert part_titles("What changed for the Eye of Cthulhu?", titles | {"The Eye of Cthulhu"}) == {"Eye"}
+    # a possessive names the owner: Plantera's page is about her bulb
+    assert part_titles("Why does no Plantera's Bulb spawn?", {"Plantera", "Plantera's Bulb"}) == set()
+
+
+def test_pages_named_only_as_part_of_the_asked_title_are_demoted():
+    texts = {"Wizard#1": "Wizard\nThe Wizard is found in the Dungeon until Plantera.",
+             "Rune Wizard#1": "Rune Wizard\nThe Rune Wizard spawns in the Cavern layer.",
+             "Rune Wizard#2": "Rune Wizard > Tips\nUse long-range weapons."}
+    s = fake_searcher(texts)
+    plain = [r["id"] for r in s.search("where is the rune wizard", k=2, spell_cutoff=0, part_title_weight=1)]
+    demoted = [r["id"] for r in s.search("where is the rune wizard", k=2, spell_cutoff=0)]
+    assert plain[0] == "Wizard#1"            # ranked first by both rankings in the fake
+    assert "Wizard#1" not in demoted         # default 0.5: the Rune Wizard pages win
