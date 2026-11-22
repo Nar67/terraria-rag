@@ -594,7 +594,7 @@ class FactBook:
                 sources.append(self.drops(name, mode, compact=True))
         for name in self.names_in(question):
             if ASKS_DROPS.search(question):
-                sources.append(self.drops(name, mode, compact=True))
+                sources.append(self.drops(name, mode))
             if ASKS_STATS.search(question):
                 sources.append(self.stats(name, mode))
             if ASKS_RECIPE.search(question):

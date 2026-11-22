@@ -253,3 +253,12 @@ def test_compact_drops_lists_each_item_once(book):
     full = book.drops("King Slime")["text"]
     assert len(text) < len(full)
     assert book.drops("King Slime", "expert", compact=True)["text"] == book.drops("King Slime", "expert")["text"]  # a mode: unchanged
+
+
+def test_drops_questions_keep_the_full_format(book):
+    # compact drops are for progression answers only (§54); drops questions
+    # (fast lookups) were measured with the full per-difficulty lists
+    text = {s["id"]: s["text"] for s in book.for_question("What does King Slime drop?")}["facts:drops:King Slime"]
+    assert "(per difficulty)" in text and "chance per difficulty" not in text
+    prog = {s["id"]: s["text"] for s in book.for_question("What happens after I beat King Slime?")}["facts:drops:King Slime"]
+    assert "chance per difficulty" in prog
