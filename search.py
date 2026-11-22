@@ -157,9 +157,18 @@ class Searcher:
         docs, scores = self.bm25.retrieve(tokens, k=n, show_progress=False, weight_mask=mask)
         return [self.bm25_ids[d] for d, s in zip(docs[0], scores[0]) if s > 0]
 
+    def reranker(self, name):
+        """A cross-encoder (fastembed, ONNX on the CPU), loaded on first use."""
+        if not hasattr(self, "_rerankers"):
+            self._rerankers = {}
+        if name not in self._rerankers:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
+            self._rerankers[name] = TextCrossEncoder(name)
+        return self._rerankers[name]
+
     def search(self, query, k=8, mode="hybrid", history=None, pool=None,
                vector_weight=None, title_boost=None, trivia_weight=None, title_max_share=None,
-               spell_cutoff=None):
+               spell_cutoff=None, rerank=None, rerank_pool=20):
         """Top k chunks for a query, best first.
 
         history: True/False to include History chunks or not, None to decide
@@ -174,6 +183,9 @@ class Searcher:
                        ("Hardmode" is in 23%, "Zenith" in 2%)
         spell_cutoff   similarity (0-1) needed to correct an unknown word to a
                        page-title word; 0 turns spelling correction off
+        rerank         a cross-encoder model name (fastembed): re-scores the
+                       top rerank_pool fused candidates against the query and
+                       keeps the best k (DEVLOG §52); None = fused order
         """
         pool = TUNING["pool"] if pool is None else pool
         vector_weight = TUNING["vector_weight"] if vector_weight is None else vector_weight
@@ -217,8 +229,14 @@ class Searcher:
                 if all(sec.rsplit(" > ", 1)[-1] == "Trivia" for sec in sections):
                     scores[cid] *= trivia_weight
 
+        order = sorted(scores, key=scores.get, reverse=True)
+        rerank_scores = {}
+        if rerank:
+            candidates = order[:max(rerank_pool, k)]
+            rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates])))
+            order = sorted(candidates, key=rerank_scores.get, reverse=True)
         results = []
-        for cid in sorted(scores, key=scores.get, reverse=True)[:k]:
+        for cid in order[:k]:
             doc, meta = by_id[cid]
             results.append({
                 "id": cid,
@@ -228,6 +246,7 @@ class Searcher:
                 "url": meta["url"],
                 "score": scores[cid],
                 "ranks": ranks[cid],
+                **({"rerank": float(rerank_scores[cid])} if rerank else {}),
                 "text": doc,
             })
         return results
