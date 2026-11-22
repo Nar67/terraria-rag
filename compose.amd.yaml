@@ -1,0 +1,12 @@
+# AMD GPU for the Ollama container (ROCm image). Use together with compose.yaml:
+#   RAG_LLM_URL=http://ollama:11434/v1 docker compose -f compose.yaml -f compose.amd.yaml --profile ollama up
+# (On this project's RX 6950 XT the host Ollama runs on Vulkan, DEVLOG §20; this
+# override is the containerised alternative and hasn't been benchmarked.)
+services:
+  ollama:
+    image: docker.io/ollama/ollama:rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video

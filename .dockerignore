@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+*.pyc
+html/
+text/
+index/
+chunks.jsonl
+eval/runs/
+download.log
+DEVLOG.md
+CLAUDE.md
+NEXT_STEPS.md

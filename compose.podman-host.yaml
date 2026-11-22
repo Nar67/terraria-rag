@@ -1,0 +1,21 @@
+# Podman (rootless) + Ollama on the host listening on 127.0.0.1 only (DEVLOG §61):
+#   podman compose -f compose.yaml -f compose.podman-host.yaml up --build
+# Containers can't see the host's loopback by default. pasta's
+# --map-host-loopback makes 169.254.1.2 inside the container reach the host's
+# 127.0.0.1, so the host's Ollama (and the API's published port) need no change.
+# These containers don't share compose's network, so the dashboard reaches the
+# API through its published port on the host.
+# (compose.yaml's host.docker.internal:host-gateway already resolves to
+# 169.254.1.2 under pasta.)
+x-host-loopback: &host-loopback
+  network_mode: "pasta:--map-host-loopback,169.254.1.2"
+
+services:
+  api:
+    <<: *host-loopback
+  dashboard:
+    <<: *host-loopback
+    environment:
+      RAG_API_URL: http://host.docker.internal:8000
+  seed:
+    <<: *host-loopback

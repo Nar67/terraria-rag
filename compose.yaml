@@ -1,0 +1,76 @@
+# terraria-rag: API + dashboard, and optionally the model server (DEVLOG §61).
+# Works with `docker compose` and `podman compose`.
+#
+# 1. Your own index and your own Ollama on the host (the usual local setup):
+#      docker compose up --build
+# 2. Demo index from the 8 sample pages (no wiki download needed):
+#      RAG_INDEX=demo-index docker compose --profile demo run --rm seed
+#      RAG_INDEX=demo-index docker compose up --build
+# 3. Ollama in a container too (CPU; see compose.amd.yaml for an AMD GPU):
+#      RAG_LLM_URL=http://ollama:11434/v1 docker compose --profile ollama up --build
+#    The first start pulls qwen3.5:9b (~6.6 GB) and creates the two models.
+#
+# API: http://127.0.0.1:8000 (docs at /docs) · dashboard: http://127.0.0.1:8501
+
+x-app: &app
+  build: .
+  image: terraria-rag:latest
+  environment:
+    RAG_LLM_URL: ${RAG_LLM_URL:-http://host.docker.internal:11434/v1}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ${RAG_INDEX:-./index}:/app/index:z
+
+services:
+  api:
+    <<: *app
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  dashboard:
+    <<: *app
+    command: ["streamlit", "run", "dashboard.py", "--server.address", "0.0.0.0", "--server.port", "8501",
+              "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+    environment:
+      RAG_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  seed:
+    <<: *app
+    profiles: ["demo"]
+    command: ["sh", "scripts/seed_demo.sh"]
+
+  ollama:
+    image: docker.io/ollama/ollama:latest
+    profiles: ["ollama"]
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "32768"
+    volumes:
+      - ollama:/root/.ollama
+
+  ollama-models:
+    image: docker.io/ollama/ollama:latest
+    profiles: ["ollama"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    volumes:
+      - ./models:/models:ro,z
+    entrypoint: ["sh", "-c", "sleep 5 && ollama pull qwen3.5:9b && ollama create qwen3.5-9b-rag -f /models/Modelfile && ollama create qwen3.5-9b-rag-think -f /models/Modelfile.think"]
+    depends_on:
+      - ollama
+
+volumes:
+  demo-index: {}
+  ollama: {}

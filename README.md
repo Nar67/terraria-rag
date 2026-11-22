@@ -15,3 +15,13 @@ Answer Terraria questions with RAG over the [Terraria Wiki](https://terraria.wik
 Tests: `uv run pytest` (unit tests for the extraction, chunking, search, answer and eval logic).
 
 The code is licensed under [GPL-3.0](LICENSE). Wiki content, including `samples/`, is [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) by the Terraria Wiki contributors. It is used for retrieval only, not for training.
+
+## Docker / Podman
+
+One image runs the API, the dashboard and a demo seed (`Dockerfile`, `compose.yaml`):
+
+- **Your own index and Ollama on the host:** `docker compose up --build`. With rootless Podman and an Ollama that only listens on 127.0.0.1, add the override: `podman compose -f compose.yaml -f compose.podman-host.yaml up --build`.
+- **Demo without the wiki download** (index built from the 8 pages in `samples/`): `RAG_INDEX=demo-index docker compose --profile demo run --rm seed`, then `RAG_INDEX=demo-index docker compose up --build`.
+- **Ollama in a container too:** `RAG_LLM_URL=http://ollama:11434/v1 docker compose --profile ollama up --build` (pulls qwen3.5:9b and creates the two models from `models/`; CPU by default, `-f compose.amd.yaml` for an AMD GPU via ROCm).
+
+API on http://127.0.0.1:8000 (docs at `/docs`), dashboard on http://127.0.0.1:8501.
