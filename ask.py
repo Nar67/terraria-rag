@@ -40,6 +40,7 @@ from openai import OpenAI
 
 from config import add_logging_args, setup_logging
 from search import Searcher, wants_history
+from signals import answer_signals, cited_numbers, closest_pages  # §57
 
 log = logging.getLogger("rag.ask")
 
@@ -159,9 +160,6 @@ def build_messages(question, results, lookup=False):
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def cited_numbers(answer, count):
-    nums = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
-    return sorted(n for n in nums if 1 <= n <= count)
 
 
 class ThinkFilter:
@@ -393,7 +391,19 @@ def ask(question, searcher, client, model, args, planner=None, book=None):
     if lookup:
         model = pick_model(client, think=False)
     answer = stream_answer(client, model, messages, False if lookup else args.think, args.temperature)
-    cited = cited_numbers(answer, len(results))
+    sig = answer_signals(question, results, answer)
+    if sig["status"] == "not_found":
+        # a structured "I don't know": what the search came closest with (§57)
+        print(f"\n{DIM}Not found in the wiki excerpts. Closest pages, to check by hand:{RESET}")
+        for p in closest_pages(results):
+            print(f"{DIM}  - {p['title']} — {p['url']}{RESET}")
+        return
+    support = [f"status {sig['status']}",
+               "page named in the question" if sig["title_named"] else "no page named in the question",
+               f"fact sources: {', '.join(sig['fact_sources'])}" if sig["fact_sources"] else "no fact source",
+               f"{sig['citation_coverage']:.0%} of sentences cited"]
+    print(f"\n{DIM}Support: {'; '.join(support)}{RESET}")
+    cited = sig["cited"]
     print(f"\n{DIM}Sources (Terraria Wiki, CC BY-NC-SA 4.0):{RESET}")
     shown = cited or range(1, len(results) + 1)
     seen = set()

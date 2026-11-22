@@ -44,12 +44,12 @@ from pathlib import Path
 
 from config import HERE, Progress, add_logging_args, setup_logging
 from search import TUNING, Searcher, wants_history
+from signals import REFUSAL, answer_signals  # shared with ask.py (§57)
 
 log = logging.getLogger("rag.eval")
 
 QUESTIONS = HERE / "eval" / "questions.jsonl"
 # Phrases that count as "the wiki doesn't cover this" for out-of-scope questions.
-REFUSAL = re.compile(r"(don't|do not|doesn't|does not)\s+(cover|contain|mention|include)|not covered|no information", re.I)
 
 
 def norm_title(title):
@@ -285,6 +285,7 @@ def main():
                 sys.exit(message)
             row["seconds"] = round(time.time() - answer_started, 1)  # model time for this answer
             row.update(score_answer(q, row["answer"]))
+            row["signals"] = answer_signals(q["question"], results, row["answer"])
         rows.append(row)
 
         marks = []
