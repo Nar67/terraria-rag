@@ -4,6 +4,7 @@
 Usage:
     uv run chunk.py                          # text/*.md -> chunks.jsonl
     uv run chunk.py text/Zenith.md --show    # print one page's chunks instead
+    uv run chunk.py --strategy fixed -o chunks-fixed.jsonl   # see Strategies
 
 Every chunk fits the embedding model: counted with the bge-small-en-v1.5
 tokenizer, [CLS] and [SEP] included, it is at most --max-tokens (512) long,
@@ -24,6 +25,22 @@ How a page is split:
   chunk is "kind": "content". Their "Now does X" / "Previously Y" lines read
   as current facts out of context, so search should leave them out unless
   the question is about versions or changes.
+
+Strategies (--strategy; compared in DEVLOG §67). The above is "structure",
+the default. Two baselines for comparison, both under the same 512-token
+limit and the same History split, both starting each chunk with the page
+title only (no section path, so the headings' help shows in the comparison):
+- fixed: windows of --size tokens over the page text, the next window
+  starting --overlap tokens before the previous one ended. Cuts anywhere,
+  tables included.
+- semantic: the page as sentences (a line, or a sentence of a long line;
+  a heading joins the unit after it), each embedded with bge-small; a chunk
+  ends where the distance between neighbouring units (each averaged with its
+  two neighbours, to smooth out single short lines) is in the page's top
+  (100 - --breakpoint) %, or where the next unit would not fit. Small chunks
+  are merged like above.
+A chunk's "sections" lists the sections its text comes from either way, so
+eval.py's section targets still work.
 """
 import argparse
 import hashlib
@@ -38,7 +55,7 @@ from pathlib import Path
 from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
 
-from config import CHUNKS, EMBED_MAX_TOKENS, EMBED_MODEL, HERE, TEXT_DIR, add_logging_args, setup_logging
+from config import CHUNKS, EMBED_MAX_TOKENS, EMBED_MODEL, HERE, TEXT_DIR, Progress, add_logging_args, setup_logging
 
 log = logging.getLogger("rag.chunk")
 
@@ -261,11 +278,164 @@ def chunk_id(title, text, used):
     return cid
 
 
-def chunk_page(path, limit, minimum):
+def flatten(node):
+    """The node's text as (line, section path) pairs, headings included."""
+    header = " > ".join(node.path)
+    lines = [(line, header) for line in body_text(node).split("\n") if line.strip()]
+    for child in node.children:
+        sub = flatten(child)
+        if sub:
+            lines += [("#" * len(child.path) + " " + child.path[-1], " > ".join(child.path))] + sub
+    return lines
+
+
+def fixed_chunks(title, lines, limit, size, overlap):
+    """Windows of `size` tokens (title line, [CLS] and [SEP] included), each
+    starting `overlap` tokens before the previous one ended."""
+    text, spans = "", []
+    for line, header in lines:
+        text += "\n" if text else ""
+        spans.append((len(text), header))
+        text += line
+    if not text:
+        return []
+    offsets = tokenizer().encode(text, add_special_tokens=False).offsets
+    cap = min(size, limit)
+    budget = cap - ntok(compose(title, ""))
+    if budget <= overlap:  # a long title: shrink the overlap for this page rather than fail the run
+        log.warning(f"{title}: the title leaves {budget} tokens per window; overlap cut to {max(0, budget // 2)}")
+        budget, overlap = max(budget, 1), max(0, budget // 2)
+    chunks, i = [], 0
+    while i < len(offsets):
+        j = min(i + budget, len(offsets))
+        while True:
+            start, end = offsets[i][0], offsets[j - 1][1]
+            piece = text[start:end].strip()
+            # Re-tokenizing a slice can differ slightly at its edges, so check again.
+            if fits(title, piece, cap) or j - i == 1:
+                break
+            j -= 1
+        sections = [h for k, (pos, h) in enumerate(spans)
+                    if pos < end and (k + 1 == len(spans) or spans[k + 1][0] > start)]
+        if piece:
+            chunks.append(Chunk(list(dict.fromkeys(sections)), compose(title, piece)))
+        if j == len(offsets):
+            break
+        # The last window ends at the page's end and is full size, not a few
+        # new tokens behind a copy of the previous window's overlap.
+        i = max(min(j - overlap, len(offsets) - budget), i + 1)
+    return chunks
+
+
+_embedder = None
+
+
+def embed_units(texts):
+    """Unit vectors for the semantic strategy (bge-small, as for passages)."""
+    global _embedder
+    if _embedder is None:
+        from fastembed import TextEmbedding
+        _embedder = TextEmbedding(EMBED_MODEL)
+    import numpy as np
+    vectors = np.array(list(_embedder.embed(texts, batch_size=64)))
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+def semantic_units(title, lines, limit):
+    """Sentence-sized units, each with its section path; headings join the next
+    unit. Consecutive headings ("## Crafting" right before "### Recipes") are
+    all kept, and headings that don't fit with the next unit become a unit of
+    their own: their words matter for search."""
+    units, pending, pending_header = [], [], None
+    for line, header in lines:
+        if HEADING.match(line):
+            pending_header = pending_header or header
+            pending.append(line)
+            continue
+        parts = [p for s in SENTENCE_END.split(line) for p in split_line(title, s, limit)] \
+            if not fits(title, line, limit) or len(line) > 300 else [line]
+        parts = [p for p in parts if p.strip()]
+        if pending:
+            headings = "\n".join(pending)
+            joined = headings + "\n" + parts[0] if parts else headings
+            if parts and fits(title, joined, limit):
+                parts[0] = joined
+            else:
+                units.append((headings, pending_header))
+            pending, pending_header = [], None
+        units += [(p, header) for p in parts]
+    if pending:
+        units.append(("\n".join(pending), pending_header))
+    return units
+
+
+def semantic_chunks(title, lines, limit, breakpoint):
+    import numpy as np
+    units = semantic_units(title, lines, limit)
+    if not units:
+        return []
+    breaks = set()
+    if len(units) > 2:
+        v = embed_units([u for u, _ in units])
+        # Each unit averaged with its neighbours: one short line ("- Wood") on
+        # its own says little about the topic.
+        smooth = np.array([v[max(0, i - 1):i + 2].mean(axis=0) for i in range(len(v))])
+        smooth /= np.linalg.norm(smooth, axis=1, keepdims=True)
+        distance = 1 - (smooth[:-1] * smooth[1:]).sum(axis=1)
+        cut = np.percentile(distance, breakpoint)
+        breaks = {i + 1 for i, d in enumerate(distance) if d > cut}
+    chunks, current, sections = [], [], []
+    for i, (unit, header) in enumerate(units):
+        if current and (i in breaks or not fits(title, "\n".join(current + [unit]), limit)):
+            chunks.append(Chunk(list(dict.fromkeys(sections)), compose(title, "\n".join(current))))
+            current, sections = [], []
+        current.append(unit)
+        sections.append(header)
+    chunks.append(Chunk(list(dict.fromkeys(sections)), compose(title, "\n".join(current))))
+    return chunks
+
+
+def merge_small_flat(chunks, title, limit, minimum):
+    """merge_small for chunks that start with the title only: join their bodies,
+    so the title isn't repeated inside a merged chunk."""
+    body = lambda c: c.text[len(title) + 1:]
+    merged = []
+    for chunk in chunks:
+        if merged:
+            prev = merged[-1]
+            small = ntok(prev.text) < minimum or ntok(chunk.text) < minimum
+            text = compose(title, body(prev) + "\n" + body(chunk))
+            if small and ntok(text) <= limit:
+                merged[-1] = Chunk(list(dict.fromkeys(prev.sections + chunk.sections)), text)
+                continue
+        merged.append(chunk)
+    return merged
+
+
+STRATEGIES = ("structure", "fixed", "semantic")
+
+
+def split_tree(node, strategy, limit, minimum, size=300, overlap=50, breakpoint=90):
+    """Chunks for a page (or a History section) by the chosen strategy."""
+    if strategy == "structure":
+        return merge_small(chunk_node(node, limit), limit, minimum)
+    title = node.path[0]
+    lines = flatten(node)
+    if strategy == "fixed":
+        return fixed_chunks(title, lines, limit, size, overlap)
+    if strategy == "semantic":
+        return merge_small_flat(semantic_chunks(title, lines, limit, breakpoint), title, limit, minimum)
+    raise ValueError(f"unknown strategy {strategy!r}")
+
+
+def chunk_page(path, limit, minimum, strategy="structure", **options):
     root, url = parse(path.read_text(encoding="utf-8"), path.stem)
     history = pull_sections(root, "History")
-    content_chunks = merge_small(chunk_node(root, limit), limit, minimum)
-    history_chunks = merge_small([c for h in history for c in chunk_node(h, limit)], limit, minimum)
+    content_chunks = split_tree(root, strategy, limit, minimum, **options)
+    if strategy == "structure":  # small History pieces merge across History sections too
+        history_chunks = merge_small([c for h in history for c in chunk_node(h, limit)], limit, minimum)
+    else:
+        history_chunks = [c for h in history for c in split_tree(h, strategy, limit, minimum, **options)]
     tagged = [("content", c) for c in content_chunks] + [("history", c) for c in history_chunks]
     title = root.path[0]
     records, used = [], set()
@@ -278,6 +448,7 @@ def chunk_page(path, limit, minimum):
             "title": title,
             "position": i,
             "kind": kind,
+            "strategy": strategy,
             "sections": chunk.sections,
             "url": url,
             "file": str(path.relative_to(HERE)) if path.is_relative_to(HERE) else str(path),
@@ -294,6 +465,12 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=EMBED_MAX_TOKENS,
                     help=f"hard limit per chunk (default and maximum {EMBED_MAX_TOKENS}, the model's limit)")
     ap.add_argument("--min-tokens", type=int, default=100, help="merge chunks smaller than this (default 100)")
+    ap.add_argument("--strategy", choices=STRATEGIES, default="structure",
+                    help="how to split pages (default structure; the others are baselines, see above)")
+    ap.add_argument("--size", type=int, default=300, help="fixed: tokens per window (default 300)")
+    ap.add_argument("--overlap", type=int, default=50, help="fixed: tokens shared by neighbours (default 50)")
+    ap.add_argument("--breakpoint", type=float, default=90,
+                    help="semantic: split where the distance is above this percentile of the page's (default 90)")
     ap.add_argument("--show", action="store_true", help="print the chunks instead of writing them")
     add_logging_args(ap)
     args = ap.parse_args()
@@ -306,10 +483,15 @@ def main():
         sys.exit("no pages found; run download.py first")
 
     records = []
+    # Progress lines in eval.py's format ("[ 37/133  28%  ~41 min left] ok Page"),
+    # so the Eval runs view in Paseo can follow a long (semantic) run.
+    progress, every = Progress(len(files)), 20 if args.strategy == "semantic" else 500
     for n, path in enumerate(files, 1):
-        records += chunk_page(path.resolve(), args.max_tokens, args.min_tokens)
-        if not args.show and n % 500 == 0:
-            log.info(f"{n}/{len(files)} pages, {len(records)} chunks")
+        records += chunk_page(path.resolve(), args.max_tokens, args.min_tokens, args.strategy,
+                              size=args.size, overlap=args.overlap, breakpoint=args.breakpoint)
+        prefix = progress.step()
+        if not args.show and (n % every == 0 or n == len(files)):
+            log.info(f"{prefix} ok {path.stem}  ({len(records)} chunks)")
 
     if args.show:
         for r in records:

@@ -6,6 +6,7 @@ records the model it was built with, and search.py refuses an index built
 with a different one.
 """
 import logging
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -13,8 +14,14 @@ HERE = Path(__file__).resolve().parent
 TEXT_DIR = HERE / "text"
 CHUNKS = HERE / "chunks.jsonl"
 INDEX_DIR = HERE / "index"
-CHROMA_DIR = INDEX_DIR / "chroma"
-BM25_DIR = INDEX_DIR / "bm25"
+# The chunk indexes (vectors + BM25) can live elsewhere, to compare chunking
+# strategies side by side (DEVLOG §67): RAG_SEARCH_INDEX=index-fixed. The fact
+# tables (index/facts.json) come from text/, not from chunks, so they stay.
+SEARCH_INDEX_DIR = Path(os.environ.get("RAG_SEARCH_INDEX") or INDEX_DIR)
+if not SEARCH_INDEX_DIR.is_absolute():
+    SEARCH_INDEX_DIR = HERE / SEARCH_INDEX_DIR
+CHROMA_DIR = SEARCH_INDEX_DIR / "chroma"
+BM25_DIR = SEARCH_INDEX_DIR / "bm25"
 BM25_META = BM25_DIR / "chunk_ids.json"
 COLLECTION = "chunks"
 
