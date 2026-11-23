@@ -8,7 +8,7 @@ import agent
 
 class FakeSearcher:
     """Each query returns chunks named after it, e.g. 'queen slime#0'."""
-    def search(self, query, k=8, history=None):
+    def search(self, query, k=8, history=None, mode="hybrid", **knobs):
         return [{"id": f"{query.lower()}#{i}", "title": query, "sections": [query], "kind": "content",
                  "url": "u", "text": f"{query} text {i}"} for i in range(k)]
 

@@ -42,8 +42,9 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from config import HERE, Progress, add_logging_args, setup_logging
-from search import TUNING, Searcher, wants_history
+from config import HERE, SEARCH_INDEX_DIR, Progress, add_logging_args, setup_logging
+from pipeline import for_model, retrieve
+from search import TUNING, Searcher
 from signals import REFUSAL, answer_signals  # shared with ask.py (§57)
 
 log = logging.getLogger("rag.eval")
@@ -105,12 +106,13 @@ def fact_found(fact, answer):
 def ask_model(question, results, client, model, think=None, temperature=None, max_tokens=None, seed=None,
               budget=None, lookup=False):
     """The model's answer (reasoning left out) and whether the reasoning budget
-    had to force it, through the same code path as ask.py.
+    had to force it, through the same code path as ask.py and the API.
 
     temperature None: the model's own setting. max_tokens: output cap including
     reasoning; None uses ask.py's cap. seed: repeatable runs with a sampling model.
     budget: reasoning budget; None uses ask.py's REASONING_BUDGET."""
-    from ask import build_messages, generate  # only needed with --answers
+    from llm import generate  # only needed with --answers
+    from pipeline import build_messages
 
     result = generate(client, model, build_messages(question, results, lookup), think, temperature, seed, max_tokens,
                       budget=budget)
@@ -130,6 +132,20 @@ def score_answer(q, answer):
     wrong = [w for w in q.get("wrong", []) if re.search(w, answer, re.I)]
     return {"facts": max(0.0, 1 - (len(missing) + len(wrong)) / len(q["answer"])), "missing_facts": missing,
             "wrong_facts": wrong, "cites": bool(re.search(r"\[\d+\]", answer))}
+
+
+def relative(path):
+    """A path relative to the project when it is inside it, for run files."""
+    path = Path(path).resolve()
+    return str(path.relative_to(HERE)) if path.is_relative_to(HERE) else str(path)
+
+
+def run_index(searcher):
+    """Which chunk index a run searched: its directory, build stamp and
+    chunking strategy (DEVLOG §67), saved with the run."""
+    meta = searcher.collection.metadata or {}
+    return {"index": relative(SEARCH_INDEX_DIR), "build": meta.get("build"),
+            "strategy": meta.get("strategy", "structure")}
 
 
 def mean(values):
@@ -218,12 +234,8 @@ def main():
     book = open_factbook(args.facts)
     client = model = planner = None
     if args.answers or args.agent:
-        import openai  # noqa: F401  (fail early if missing)
-        from ask import LLM_TIMEOUT, LLM_URL, explain, is_lookup, lookup_sources, pick_model
-        from openai import OpenAI
-        import os
-        client = OpenAI(base_url=LLM_URL, api_key=os.environ.get("RAG_LLM_KEY", "none"),
-                        timeout=LLM_TIMEOUT, max_retries=1)
+        from llm import LLM_URL, explain, make_client, pick_model
+        client = make_client()
         try:
             model = pick_model(client, args.think) if args.answers else None
             lookup_model = (pick_model(client, think=False)
@@ -234,7 +246,6 @@ def main():
         if model:
             log.info(f"answers from {model} at {LLM_URL}")
         if planner:
-            from agent import research
             log.info(f"agent searches planned by {planner}")
 
     knobs = {name: getattr(args, name) for name in ("pool", "vector_weight", "title_boost", "trivia_weight", "title_max_share", "spell_cutoff",
@@ -245,19 +256,17 @@ def main():
     started = time.time()
     progress = Progress(len(questions))
     for q in questions:
-        trace = None
-        if args.agent:
-            results, trace = research(q["question"], searcher, client, planner, k=args.k, facts=book)
-        else:
-            results = searcher.search(q["question"], k=args.k, mode=args.mode, **knobs)
-            if book is not None:  # as ask.py: resolved stats/drops/recipes first
-                results = book.for_question(q["question"]) + results
-        history_on = wants_history(q["question"])
+        # the same path as ask.py and the API (pipeline.py); retrieval is
+        # scored on the full list, the model sees for_model's
+        agent = {"client": client, "planner": planner} if args.agent else None
+        results, trace = retrieve(q["question"], searcher, book, k=args.k, mode=args.mode, agent=agent, **knobs)
+        history_on = searcher.query_plan(q["question"], spell_cutoff=knobs.get("spell_cutoff"))[2]
         row = {"id": q["id"], "category": q["category"], "question": q["question"],
                "answerable": q.get("answerable", True), "history_on": history_on,
+               # with their text, so judge.py and citecheck.py see what the model saw
+               # without the index this run used (or after it was rebuilt)
                "retrieved": [{"id": r["id"], "title": r["title"], "kind": r["kind"], "sections": r["sections"],
-                              # fact sources aren't in the index: keep their text for judge.py
-                              **({"url": r["url"], "text": r["text"]} if r["kind"] == "facts" else {})}
+                              "url": r["url"], "text": r["text"]}
                              for r in results]}
         if row["answerable"]:
             row.update(score_retrieval(q, results))
@@ -267,10 +276,9 @@ def main():
         if args.answers:
             try:
                 answer_started = time.time()
-                lookup = args.fast_lookups and args.think is not True and is_lookup(results)
+                results, lookup = for_model(results, args.fast_lookups, args.think)
                 row["lookup"] = lookup
                 if lookup:  # retrieval was scored on the full list; the model and judge see this one
-                    results = lookup_sources(results)
                     row["retrieved"] = [r for r in row["retrieved"] if r["id"] in {x["id"] for x in results}]
                 row["answer"], row["budget_forced"] = ask_model(
                     q["question"], results, client, lookup_model if lookup else model,
@@ -278,7 +286,7 @@ def main():
                     None if args.temperature == "model" else float(args.temperature), args.max_tokens, args.seed,
                     args.budget, lookup)
             except Exception as e:
-                from ask import explain
+                from llm import explain
                 message = explain(e)
                 if message is None:
                     raise
@@ -308,11 +316,15 @@ def main():
                 print(f"    {i}. {r['id']} [{r['kind']}]  {' | '.join(r['sections'])}")
 
     tuning = ", ".join(f"{name}={value}" for name, value in settings.items())
-    print(f"\n{len(rows)} questions, mode {args.mode}, k={args.k}, {tuning}, {time.time() - started:.0f} s\n")
+    index = run_index(searcher)
+    print(f"\n{len(rows)} questions, mode {args.mode}, k={args.k}, {tuning}, {time.time() - started:.0f} s")
+    print(f"index {index['index']} ({index['strategy']} chunks, build {index['build']}), questions {relative(args.questions)}\n")
     print(summarise(rows, args.answers))
     if args.save:
         args.save.parent.mkdir(parents=True, exist_ok=True)
-        args.save.write_text(json.dumps({"mode": args.mode, "k": args.k, "tuning": settings, "budget": args.budget, "fast_lookups": args.fast_lookups, "rows": rows},
+        args.save.write_text(json.dumps({"mode": args.mode, "agent": args.agent, "k": args.k, "tuning": settings,
+                                         "budget": args.budget, "fast_lookups": args.fast_lookups,
+                                         "questions": relative(args.questions), **index, "rows": rows},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
         log.info(f"saved results to {args.save}")
 

@@ -84,7 +84,7 @@ class Fetcher:
                 if e.code == 403:
                     self.forbidden += 1
                     if self.forbidden >= 3:
-                        raise Blocked("three 403 answers in a row: the site is refusing us, stopping")
+                        raise Blocked("three 403 answers in a row: the site is refusing us, stopping") from e
                     return None
                 if e.code in (429, 500, 502, 503, 504) and attempt < tries:
                     retry = e.headers.get("Retry-After")
@@ -207,7 +207,7 @@ def main():
 
     pages = page_list(fetcher)
     if args.list:
-        for title, url, lastmod in pages:
+        for title, _url, _lastmod in pages:
             print(title)
         log.info(f"{len(pages)} pages")
         return

@@ -26,19 +26,16 @@ model has temperature 0, so verdicts repeat.
 import argparse
 import json
 import logging
-import os
 import re
 import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-from openai import OpenAI
-
-from ask import (LLM_TIMEOUT, LLM_URL, MAX_THINKING_TOKENS, explain, format_sources, pick_model,
-                 thinking_options)
 from config import HERE, Progress, add_logging_args, setup_logging
 from search import open_collection
+from llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, thinking_options
+from pipeline import format_sources
 from signals import REFUSAL  # eval.py's out-of-scope check (§66)
 
 log = logging.getLogger("rag.judge")
@@ -129,7 +126,7 @@ def load_sources(collection, retrieved):
     stored = {r["id"]: r for r in retrieved if "text" in r}
     ids = [r["id"] for r in retrieved if r["id"] not in stored]
     got = collection.get(ids=ids, include=["documents", "metadatas"]) if ids else {"ids": []}
-    by_id = dict(zip(got["ids"], zip(got.get("documents", []), got.get("metadatas", []))))
+    by_id = dict(zip(got["ids"], zip(got.get("documents", []), got.get("metadatas", []), strict=True), strict=True))
     missing = [i for i in ids if i not in by_id]
     if missing:
         raise KeyError(f"{len(missing)} chunks of this run are not in the index any more (re-run eval.py)")
@@ -137,6 +134,15 @@ def load_sources(collection, retrieved):
             if r["id"] in stored else
             {"kind": by_id[r["id"]][1]["kind"], "url": by_id[r["id"]][1]["url"], "text": by_id[r["id"]][0]}
             for r in retrieved]
+
+
+def load_questions(run):
+    """{id: question} from the questions file the run was made with (eval.py
+    saves it since §68), else the default eval/questions.jsonl."""
+    path = HERE / run.get("questions", "eval/questions.jsonl")
+    if not path.exists():
+        sys.exit(f"the run's questions file {path} is missing")
+    return {q["id"]: q for q in (json.loads(l) for l in path.open(encoding="utf-8") if l.strip())}
 
 
 def judge_one(client, model, question, row, sources, think):
@@ -259,7 +265,7 @@ def cohen_kappa(a, b):
     n = len(a)
     if n == 0:
         return None
-    observed = sum(x == y for x, y in zip(a, b)) / n
+    observed = sum(x == y for x, y in zip(a, b, strict=True)) / n
     categories = set(a) | set(b)
     expected = sum((a.count(c) / n) * (b.count(c) / n) for c in categories)
     return None if expected == 1 else (observed - expected) / (1 - expected)
@@ -283,7 +289,7 @@ def calibrate(rows, run_name):
             kappa = cohen_kappa([l[key] for l, _ in subset], [judged(v) for _, v in subset])
             print(f"  {key:<9} judge agrees with the label on {sum(agree)}/{len(agree)} ({statistics.mean(agree):.0%}),"
                   f" kappa {'n/a' if kappa is None else f'{kappa:.2f}'}")
-            for (l, v), ok in zip(subset, agree):
+            for (l, v), ok in zip(subset, agree, strict=True):
                 if not ok:
                     print(f"    {l['id']}: label {l[key]!r}, judge {judged(v)!r}  ({l.get('note', '')})")
 
@@ -304,8 +310,13 @@ def main():
     think = False if args.think is None else args.think
 
     run = json.loads(args.run.read_text(encoding="utf-8"))
-    questions = {json.loads(l)["id"]: json.loads(l) for l in (HERE / "eval" / "questions.jsonl").open(encoding="utf-8")}
-    rows = [r for r in run["rows"] if "answer" in r and r["id"] in questions]
+    questions = load_questions(run)
+    answered = [r for r in run["rows"] if "answer" in r]
+    rows = [r for r in answered if r["id"] in questions]
+    if len(rows) < len(answered):
+        unknown = [r["id"] for r in answered if r["id"] not in questions]
+        log.warning(f"{len(unknown)} answers skipped, their questions aren't in the questions file: "
+                    f"{', '.join(unknown[:10])}{' ...' if len(unknown) > 10 else ''}")
     if args.only:
         rows = [r for r in rows if args.only in (r["id"], r["category"])]
     if args.calibrate and LABELS.exists():
@@ -314,7 +325,7 @@ def main():
     if not rows:
         sys.exit("no answered questions to judge (was the run saved with eval.py --answers?)")
 
-    client = OpenAI(base_url=LLM_URL, api_key=os.environ.get("RAG_LLM_KEY", "none"), timeout=LLM_TIMEOUT, max_retries=1)
+    client = make_client()
     try:
         model = pick_model(client, think=False)  # deterministic model, also with --think: verdicts repeat
         collection = open_collection()

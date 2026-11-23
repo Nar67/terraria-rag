@@ -2,9 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import ask
-
-from ask import MAX_ANSWER_TOKENS, MAX_THINKING_TOKENS, ThinkFilter, cited_numbers, max_answer_tokens, thinking_options
+import llm
+import pipeline
+from llm import MAX_ANSWER_TOKENS, MAX_THINKING_TOKENS, ThinkFilter, max_answer_tokens, thinking_options
+from signals import cited_numbers
 
 STREAM = "<think>plan: cite [2]</think>Answer [2] uses a < sign and <b>tag</b>."
 
@@ -76,8 +77,8 @@ def fake_client(stream):
 
 @pytest.mark.parametrize("reasoning_pieces, answer, think, forced, resumed", [
     (10, ["Use a Suspicious Looking Eye [2]."], True, False, False),  # short reasoning: untouched
-    (ask.REASONING_BUDGET + 50, [], True, True, True),                # looping reasoning: stopped and forced
-    (ask.REASONING_BUDGET + 50, [], False, False, True),              # reasoning off: no budget, but no answer either
+    (llm.REASONING_BUDGET + 50, [], True, True, True),                # looping reasoning: stopped and forced
+    (llm.REASONING_BUDGET + 50, [], False, False, True),              # reasoning off: no budget, but no answer either
     (10, [], True, False, True),                                      # reasoning ended with no answer (§45)
 ])
 def test_reasoning_budget(monkeypatch, reasoning_pieces, answer, think, forced, resumed):
@@ -86,39 +87,40 @@ def test_reasoning_budget(monkeypatch, reasoning_pieces, answer, think, forced, 
     reasoning, with no answer, is asked for the answer."""
     calls = []
 
-    def fake_finish(model, messages, reasoning, on_answer, temperature=None, seed=None, close=ask.EARLY_STOP):
+    def fake_finish(model, messages, reasoning, on_answer, temperature=None, seed=None, close=llm.EARLY_STOP):
         calls.append((reasoning, close))
         on_answer("Forced answer [1].")
         return False
 
-    monkeypatch.setattr(ask, "finish_after_reasoning", fake_finish)
+    monkeypatch.setattr(llm, "finish_after_reasoning", fake_finish)
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: True)
     stream = FakeStream(["x"] * reasoning_pieces, answer)
-    result = ask.generate(fake_client(stream), "m", [], think)
+    result = llm.generate(fake_client(stream), "m", [], think)
     assert result["budget_forced"] is forced
     assert stream.closed is forced
     assert result["answer"] == ("Forced answer [1]." if resumed else "".join(answer))
     if forced:
-        assert len(calls[0][0]) == ask.REASONING_BUDGET  # continues from exactly the reasoning so far
-        assert calls[0][1] == ask.EARLY_STOP
+        assert len(calls[0][0]) == llm.REASONING_BUDGET  # continues from exactly the reasoning so far
+        assert calls[0][1] == llm.EARLY_STOP
     elif resumed:
-        assert calls[0] == ("x" * reasoning_pieces, ask.END_THINK)  # plain close, no "limited time" sentence
+        assert calls[0] == ("x" * reasoning_pieces, llm.END_THINK)  # plain close, no "limited time" sentence
 
 
 def test_chatml_matches_qwen_format():
     messages = [{"role": "system", "content": "Rules."}, {"role": "user", "content": "Q?"}]
-    assert ask.chatml(messages) == "<|im_start|>system\nRules.<|im_end|>\n<|im_start|>user\nQ?<|im_end|>\n"
+    assert llm.chatml(messages) == "<|im_start|>system\nRules.<|im_end|>\n<|im_start|>user\nQ?<|im_end|>\n"
 
 
 @pytest.mark.parametrize("env, think, model", [
-    (None, None, ask.THINK_MODEL),    # server default reasons: sampling model
-    (None, True, ask.THINK_MODEL),
-    (None, False, ask.ANSWER_MODEL),  # no reasoning: deterministic model
+    (None, None, llm.THINK_MODEL),    # server default reasons: sampling model
+    (None, True, llm.THINK_MODEL),
+    (None, False, llm.ANSWER_MODEL),  # no reasoning: deterministic model
     ("my-model", True, "my-model"),   # RAG_LLM_MODEL always wins
 ])
 def test_model_for(monkeypatch, env, think, model):
     """Reasoning at temperature 0 looped on up to a third of the questions."""
-    monkeypatch.setattr(ask, "LLM_MODEL", env)
-    assert ask.model_for(think) == model
+    monkeypatch.setattr(llm, "LLM_MODEL", env)
+    assert llm.model_for(think) == model
 
 
 @pytest.mark.parametrize("ids, lookup", [
@@ -132,8 +134,8 @@ def test_model_for(monkeypatch, env, think, model):
 ])
 def test_is_lookup(ids, lookup):
     results = [{"id": i, "kind": "facts" if i.startswith("facts:") else "content"} for i in ids]
-    assert ask.is_lookup(results) is lookup
-    assert ("facts\" answers" in ask.build_messages("q", [], lookup)[0]["content"]) is lookup
+    assert pipeline.is_lookup(results) is lookup
+    assert ("facts\" answers" in pipeline.build_messages("q", [], lookup)[0]["content"]) is lookup
 
 
 def test_lookup_sources_drop_the_repeated_infobox():
@@ -144,4 +146,48 @@ def test_lookup_sources_drop_the_repeated_infobox():
         {"id": "King Slime#2", "kind": "content", "title": "King Slime", "text": "King Slime > Tips"},
         {"id": "Slimes#1", "kind": "content", "title": "Slimes", "text": "[Drops]\n- Gel"},  # another page: kept
     ]
-    assert [r["id"] for r in ask.lookup_sources(results)] == ["facts:drops:King Slime", "King Slime#2", "Slimes#1"]
+    assert [r["id"] for r in pipeline.lookup_sources(results)] == ["facts:drops:King Slime", "King Slime#2", "Slimes#1"]
+
+
+def test_no_budget_without_ollama(monkeypatch):
+    """Finishing after the reasoning needs Ollama's raw API: elsewhere the
+    reasoning runs on (only the output cap stops it) instead of being cut
+    with no way to get an answer (§68)."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: False)
+    monkeypatch.setattr(llm, "finish_after_reasoning", lambda *a, **kw: pytest.fail("needs Ollama"))
+    stream = FakeStream(["x"] * (llm.REASONING_BUDGET + 50), ["Answer [1]."])
+    result = llm.generate(fake_client(stream), "m", [], True)
+    assert result == {"answer": "Answer [1].", "cut_off": False, "budget_forced": False}
+    assert not stream.closed
+
+
+class FakeSearcher:
+    def __init__(self):
+        self.calls = []
+
+    def search(self, question, **kw):
+        self.calls.append(kw)
+        return [{"id": "King Slime#1", "kind": "content", "title": "King Slime", "text": "Infobox\n[Drops]\n- Gel"},
+                {"id": "Slimes#1", "kind": "content", "title": "Slimes", "text": "Slimes"}]
+
+
+class FakeBook:
+    def for_question(self, question):
+        return [{"id": "facts:drops:King Slime", "kind": "facts", "title": "King Slime", "text": "drops"}]
+
+
+def test_retrieve_puts_fact_sources_first_and_passes_the_knobs():
+    searcher = FakeSearcher()
+    results, trace = pipeline.retrieve("King Slime drops?", searcher, FakeBook(), k=5, mode="bm25", dedup=0)
+    assert [r["id"] for r in results] == ["facts:drops:King Slime", "King Slime#1", "Slimes#1"] and trace is None
+    assert searcher.calls == [{"k": 5, "mode": "bm25", "history": None, "dedup": 0}]
+
+
+@pytest.mark.parametrize("fast, think, lookup", [(True, None, True), (True, False, True), (True, True, False),
+                                                 (False, None, False)])
+def test_for_model(fast, think, lookup):
+    results, _ = pipeline.retrieve("King Slime drops?", FakeSearcher(), FakeBook())
+    sources, got = pipeline.for_model(results, fast, think)
+    assert got is lookup
+    # a lookup drops King Slime's own infobox chunk, which repeats the fact source
+    assert [r["id"] for r in sources] == (["facts:drops:King Slime", "Slimes#1"] if lookup else [r["id"] for r in results])

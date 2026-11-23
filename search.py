@@ -183,6 +183,16 @@ class Searcher:
             self._share[title] = df / self.bm25.scores["num_docs"]
         return self._share[title]
 
+    def query_plan(self, query, history=None, spell_cutoff=None):
+        """(query, fixes, include_history): the query search() really runs,
+        after spelling correction, the corrections made, and whether History
+        chunks are searched (from the corrected query unless `history` says)."""
+        spell_cutoff = TUNING["spell_cutoff"] if spell_cutoff is None else spell_cutoff
+        fixes = {}
+        if spell_cutoff:
+            query, fixes = self.correct_spelling(query, spell_cutoff)
+        return query, fixes, wants_history(query) if history is None else history
+
     def vector_ranking(self, query, n, include_history):
         vec = next(iter(self.model.embed([QUERY_PREFIX + query]))).tolist()
         where = None if include_history else {"kind": "content"}
@@ -196,7 +206,7 @@ class Searcher:
         mask = None if include_history else self.content_mask
         n = min(n, len(self.bm25_ids))  # bm25s refuses a k larger than the corpus
         docs, scores = self.bm25.retrieve(tokens, k=n, show_progress=False, weight_mask=mask)
-        return [self.bm25_ids[d] for d, s in zip(docs[0], scores[0]) if s > 0]
+        return [self.bm25_ids[d] for d, s in zip(docs[0], scores[0], strict=True) if s > 0]
 
     def reranker(self, name):
         """A cross-encoder (fastembed, ONNX on the CPU), loaded on first use."""
@@ -238,14 +248,11 @@ class Searcher:
         title_boost = TUNING["title_boost"] if title_boost is None else title_boost
         trivia_weight = TUNING["trivia_weight"] if trivia_weight is None else trivia_weight
         title_max_share = TUNING["title_max_share"] if title_max_share is None else title_max_share
-        spell_cutoff = TUNING["spell_cutoff"] if spell_cutoff is None else spell_cutoff
         dedup = TUNING["dedup"] if dedup is None else dedup
         part_title_weight = TUNING["part_title_weight"] if part_title_weight is None else part_title_weight
-        if spell_cutoff:
-            query, fixes = self.correct_spelling(query, spell_cutoff)
-            if fixes:
-                log.info("spelling: " + ", ".join(f"{a} -> {b}" for a, b in fixes.items()))
-        include_history = wants_history(query) if history is None else history
+        query, fixes, include_history = self.query_plan(query, history, spell_cutoff)
+        if fixes:
+            log.info("spelling: " + ", ".join(f"{a} -> {b}" for a, b in fixes.items()))
         rankings = {}
         if mode in ("hybrid", "vector"):
             rankings["vector"] = self.vector_ranking(query, pool, include_history)
@@ -263,7 +270,7 @@ class Searcher:
 
         # Metadata for every candidate: the adjustments need titles and sections.
         got = self.collection.get(ids=list(scores), include=["documents", "metadatas"])
-        by_id = {cid: (doc, meta) for cid, doc, meta in zip(got["ids"], got["documents"], got["metadatas"])}
+        by_id = {cid: (doc, meta) for cid, doc, meta in zip(got["ids"], got["documents"], got["metadatas"], strict=True)}
         scores = {cid: s for cid, s in scores.items() if cid in by_id}  # skip ids missing from the vector store
         if title_boost:
             boosted = titles_in_query(query, {by_id[cid][1]["title"] for cid in scores})
@@ -290,8 +297,9 @@ class Searcher:
         rerank_scores = {}
         if rerank:
             candidates = order[:max(rerank_pool, k)]
-            rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates])))
-            order = sorted(candidates, key=rerank_scores.get, reverse=True)
+            rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates]), strict=True))
+            # the rest of the fused order after them, so dedup can still fill k
+            order = sorted(candidates, key=rerank_scores.get, reverse=True) + order[len(candidates):]
         if dedup:
             picked, kept = [], []
             for cid in order:
@@ -313,7 +321,7 @@ class Searcher:
                 "url": meta["url"],
                 "score": scores[cid],
                 "ranks": ranks[cid],
-                **({"rerank": float(rerank_scores[cid])} if rerank else {}),
+                **({"rerank": float(rerank_scores[cid])} if cid in rerank_scores else {}),
                 "text": doc,
             })
         return results

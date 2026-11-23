@@ -4,17 +4,18 @@ One-shot RAG searches once with the question; if the pages the answer needs
 aren't in that top k (lists spread over several pages, "what next after X"),
 the answer is incomplete. Here the model looks at what the first search found,
 decides what is still missing and calls the search tool for it, a few times.
-The answer is then written by the usual answering path (ask.generate) from
+The answer is then written by the usual answering path (llm.generate) from
 everything collected, so citations, reasoning model and budget stay the same.
 
 Searches go to our own index (search.py), never to the live wiki.
 
-Used by ask.py --agent and eval.py --agent.
+Used through pipeline.retrieve (ask.py --agent, eval.py --agent).
 """
 import json
 import logging
 
-from ask import format_sources, thinking_options
+from llm import thinking_options
+from pipeline import format_sources
 
 log = logging.getLogger("rag.agent")
 
@@ -75,7 +76,7 @@ You can also look up exact data from the wiki's infoboxes, more reliable than re
 
 
 def research(question, searcher, client, model, k=8, history=None, steps=AGENT_STEPS,
-             on_search=lambda query, found: None, facts=None):
+             on_search=lambda query, found: None, facts=None, mode="hybrid", **knobs):
     """Collect excerpts for the question: one normal search, then the model's own.
 
     Returns (results, trace). results are numbered in order ([1] first), the
@@ -84,8 +85,8 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     called after every search or lookup, for printing. facts: a FactBook
     (facts.py) to offer the drops / stats / recipe tools and to add the fact
     sources the question clearly asks for up front, as one-shot does; None
-    for search only."""
-    results = (facts.for_question(question) if facts else []) + searcher.search(question, k=k, history=history)
+    for search only. mode, knobs: passed to every search (search.py)."""
+    results = (facts.for_question(question) if facts else []) + searcher.search(question, k=k, mode=mode, history=history, **knobs)
     seen = {r["id"] for r in results}
     trace = [{"query": question, "found": [r["id"] for r in results]}]
     on_search(question, results)
@@ -118,7 +119,7 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
             else:
                 asked.add(label.lower())
                 if found is None:  # a search
-                    found = searcher.search(label, k=SEARCH_K, history=history)
+                    found = searcher.search(label, k=SEARCH_K, mode=mode, history=history, **knobs)
                 found = [r for r in found if r["id"] not in seen][:MAX_CHUNKS - len(results)]
                 content = format_sources(found, start=len(results) + 1) if found else (
                     "Nothing new: the best matches are already in the excerpts." if call.function.name == "search"

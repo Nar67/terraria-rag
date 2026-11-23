@@ -81,3 +81,24 @@ def test_search_returns_sources_in_the_requested_mode(client):
     assert body["mode"] == "vector" and [s["title"] for s in body["sources"]] == ["King Slime", "King Slime", "Slime"]
     assert api.prepare_calls[-1]["mode"] == "vector" and api.prepare_calls[-1]["k"] == 5
     assert client.post("/v1/search", json={"question": "x y z", "mode": "magic"}).status_code == 422
+
+
+def test_ask_is_busy_when_every_slot_is_taken(client, monkeypatch):
+    """One local GPU: a request that can't get a slot in time gets a 503 with
+    Retry-After instead of piling up on the model server (§68); slots are
+    given back after errors too."""
+    import threading
+    answer_with(monkeypatch, "King Slime drops Gel [1].")
+    monkeypatch.setattr(api, "GENERATING", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(api, "QUEUE_WAIT", 0.01)
+    api.GENERATING.acquire()  # another answer is being written
+    r = client.post("/v1/ask", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 503 and r.headers["retry-after"] == "30"
+    api.GENERATING.release()
+
+    def down(*a, **kw):
+        raise openai.APIConnectionError(request=None)
+    monkeypatch.setattr(api, "generate", down)
+    assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 503
+    answer_with(monkeypatch, "King Slime drops Gel [1].")
+    assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 200

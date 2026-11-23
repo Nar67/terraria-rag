@@ -19,7 +19,6 @@ specificity - 1).
 """
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -56,7 +55,8 @@ def cited_sentences(answer, count):
 
 def check(client, model, sentence, sources):
     """One verdict for a sentence against the given sources."""
-    from ask import format_sources, thinking_options
+    from llm import thinking_options
+    from pipeline import format_sources
     from judge import RETRY_TEMPERATURE, quote_in
     user = f"Excerpts:\n\n{format_sources(sources)}\n\nSentence to check:\n{re.sub(r'\[\d+\]', '', sentence).strip()}"
     request = dict(model=model, max_tokens=1024, extra_body=thinking_options(False) or None,
@@ -108,9 +108,8 @@ def corrected_share(observed, sensitivity, specificity):
 
 
 def open_client():
-    from openai import OpenAI
-    from ask import LLM_TIMEOUT, LLM_URL, pick_model
-    client = OpenAI(base_url=LLM_URL, api_key=os.environ.get("RAG_LLM_KEY", "none"), timeout=LLM_TIMEOUT, max_retries=1)
+    from llm import make_client, pick_model
+    client = make_client()
     return client, pick_model(client, think=False)
 
 

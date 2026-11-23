@@ -136,3 +136,11 @@ def test_quote_in_reads_a_literal_backslash_n_as_a_line_break():
             + "\n".join(f"- {b} (Hardmode, on the main path)" for b in bosses))
     quote = "Next on the wiki's boss list, in order:" + "".join(f"\\n- {b} (Hardmode, on the main path)" for b in bosses)
     assert quote_in(quote, [{"text": fact}])
+
+
+def test_load_questions_uses_the_runs_file(tmp_path):
+    from judge import load_questions
+    path = tmp_path / "q.jsonl"
+    path.write_text('{"id": "only-here", "question": "?"}\n\n', encoding="utf-8")
+    assert set(load_questions({"questions": str(path)})) == {"only-here"}
+    assert "only-here" not in load_questions({})  # older runs: the default file

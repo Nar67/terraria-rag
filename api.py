@@ -14,24 +14,33 @@ Endpoints:
 - GET  /v1/health     index build and whether the model server answers
 Interactive docs (OpenAPI) at /docs.
 
-The model server is the same as ask.py's (RAG_LLM_URL, default Ollama). One
-answer takes ~5 s (fast lookups) to ~1 min; FastAPI runs these plain `def`
-endpoints in a thread pool.
+The model server is the same as ask.py's (llm.py: RAG_LLM_URL, default
+Ollama), and so is the answer path (pipeline.py). One answer takes ~5 s (fast
+lookups) to ~1 min; FastAPI runs these plain `def` endpoints in a thread pool.
+Only RAG_API_MAX_PARALLEL answers (default 1) are written at once; others wait
+up to RAG_API_QUEUE_WAIT s (default 120), then get a 503 with Retry-After. A
+client that disconnects doesn't stop its answer.
 """
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import openai
 from fastapi import FastAPI, HTTPException, Query
-from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from ask import LLM_TIMEOUT, LLM_URL, build_messages, explain, generate, pick_model, prepare
+from llm import LLM_URL, explain, generate, make_client, pick_model
+from pipeline import build_messages, prepare
 from signals import answer_signals, closest_pages
 
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
+# Answers written at once (RAG_API_MAX_PARALLEL, default 1: one local GPU) and
+# how long a request waits for a free slot (RAG_API_QUEUE_WAIT seconds).
+MAX_PARALLEL = int(os.environ.get("RAG_API_MAX_PARALLEL", "1"))
+QUEUE_WAIT = float(os.environ.get("RAG_API_QUEUE_WAIT", "120"))
+GENERATING = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
 class AskRequest(BaseModel):
@@ -102,8 +111,7 @@ def load():
         from search import Searcher
         state["searcher"] = Searcher()
         state["book"] = open_factbook(True)
-        state["client"] = OpenAI(base_url=LLM_URL, api_key=os.environ.get("RAG_LLM_KEY", "none"),
-                                 timeout=LLM_TIMEOUT, max_retries=1)
+        state["client"] = make_client()
     return state
 
 
@@ -127,11 +135,18 @@ def ask(req: AskRequest):
     if not results:
         raise HTTPException(404, "no matching wiki excerpts found")
     think = False if lookup else req.think
+    # One local GPU: answers beyond MAX_PARALLEL wait for a slot, and past
+    # QUEUE_WAIT get a 503 instead of timing out on the model server (§68).
+    if not GENERATING.acquire(timeout=QUEUE_WAIT):
+        raise HTTPException(503, f"busy: {MAX_PARALLEL} answer(s) being written; try again shortly",
+                            headers={"Retry-After": "30"})
     try:
         model = pick_model(s["client"], think=think)
         out = generate(s["client"], model, build_messages(req.question, results, lookup), think)
     except openai.OpenAIError as e:
-        raise HTTPException(503, explain(e) or str(e))
+        raise HTTPException(503, explain(e) or str(e)) from e
+    finally:
+        GENERATING.release()
     sig = answer_signals(req.question, results, out["answer"])
     sources = [Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"],
                       cited=n in sig["cited"])
