@@ -51,7 +51,7 @@ Earlier in the project, hybrid beat dense-only clearly (95% vs 88% right page). 
 - **Search-time deduplication:** strategy-guide pages copy boss infoboxes word for word, which wasted 18 prompt slots across 16 questions; copies are now skipped when filling the top 8.
 - **Part-title demotion:** "Wizard" in "Where can I find the Rune Wizard?" pulled in the Wizard NPC's page; pages named only as part of a longer title are now down-weighted ("Plantera's Bulb" still keeps Plantera).
 
-Hybrid stays the default for now: dense-only's edge is 2 questions (two multi-page progression questions hybrid misses), which is within run-to-run noise until a second-seed run can measure it.
+Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edge is real: 2 multi-page progression questions that hybrid misses. But tested end to end, those 2 answers didn't improve (hybrid already answered them fully from other pages), and dense-only lost expected facts on 11 other questions against 2 gained (all facts 95% → 89%, p 0.01). It drops pages that keyword matching finds, such as Suspicious Looking Eye for "How do I summon the Eye of Cthulhu?". Retrieval hit rate alone would have picked the wrong mode.
 
 A cross-encoder reranker was tested and rejected; see Negative results.
 
@@ -70,6 +70,7 @@ Every change was measured with a paired comparison against a baseline on the sam
 
 - **Golden set:** 141 hand-written questions across 26 categories (lookups, progression, multi-page, misspellings, 9 out of scope), each with expected facts, evidence strings and known-mistake checks.
 - **Paired statistics:** `compare.py` reports better/worse counts per question, McNemar's exact test for pass/fail and bootstrap intervals for graded metrics. Most single changes were not significant on their own, which kept me from over-reading small gains.
+- **Run-to-run noise:** a second seed of the unchanged setup flips the judge's faithfulness verdict on 42 of 141 questions (net +1 point) and moves "all expected facts" by −4 points (p 0.15). Answer-metric changes of a few points from a single run are within noise; retrieval metrics don't depend on the seed.
 - **Judge reliability:** against 62 hand labels, the 9B judge agrees with me on faithfulness at kappa ~0.3. Larger judges (Gemma 4 26B, Qwen3.6-27B) were no better. Its misses are comparison errors, such as quoting a passage that leaves out a condition.
 - **Citation accuracy:** a separate checker looks at each cited sentence against only the sources it cites, with the quote verified in code. Calibrated on 42 hand labels (kappa 0.43), it finds at least ~89% of citations supported. The checker's own false-alarm rate (~15%) is higher than the 11% it flags, so the true share may be close to 100%.
 - **A side finding:** 9 of 12 sentences behind claims the whole-answer judge flagged turned out to be supported by their own citations. The finer-grained check is more trustworthy, even with the same model.
@@ -117,6 +118,5 @@ The system is reliable on single-page questions; multi-step questions and the ev
 
 - **Multi-step questions:** "What should I do after beating Skeletron?" never retrieves the Dungeon loot, because the question doesn't name it. An opt-in agent mode exists but isn't the default.
 - **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge (extract claims, then verify each against its excerpt section) is the next method to try.
-- **Run-to-run noise:** not yet measured with a second seed.
 - **Chunking comparison:** only the structure-aware chunker has been measured; fixed-size and semantic chunking are untested.
 - **Service gaps:** the API has no ingest endpoint or streaming yet; CI is not set up.
