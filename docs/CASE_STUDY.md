@@ -53,6 +53,16 @@ Earlier in the project, hybrid beat dense-only clearly (95% vs 88% right page). 
 
 Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edge is real: 2 multi-page progression questions that hybrid misses. But tested end to end, those 2 answers didn't improve (hybrid already answered them fully from other pages), and dense-only lost expected facts on 11 other questions against 2 gained (all facts 95% → 89%, p 0.01). It drops pages that keyword matching finds, such as Suspicious Looking Eye for "How do I summon the Eye of Cthulhu?". Retrieval hit rate alone would have picked the wrong mode.
 
+**Chunking.** The structure-aware chunker (one chunk per section, its section path on the first line, 512-token limit) was compared with two common baselines, each in its own index with the same 512-token limit and History split:
+
+| Chunking (hybrid, k = 8) | Chunks | Right page | MRR | Expected evidence found |
+| --- | --- | --- | --- | --- |
+| Structure-aware (default) | 17,256 | 98% | 0.85 | 98% |
+| Fixed-size, 300 tokens + 50 overlap | 23,023 | 98% | 0.84 | 92% |
+| Semantic (split where neighbouring sentences' embeddings diverge) | 18,922 | 99% | 0.85 | 92% |
+
+All three find the right page; the difference is whether the chunk that carries the fact makes the top 8. Both baselines lose it mostly on the same kind of page: guide sections whose headings say what a list is (the pre-Wall of Flesh "best weapons" lists). Tested end to end, fixed-size chunks gave less complete answers but not less faithful ones: answers fully 94% → 89%, all facts 95% → 91%, faithful 79% → 80%. Read one by one, six of the losses are missing evidence (no Star Cannon for the best pre-Hardmode ranged weapon, no Guide Voodoo Doll for entering Hardmode); the model doesn't invent what's missing, it says less.
+
 A cross-encoder reranker was tested and rejected; see Negative results.
 
 ## Generation and trust
@@ -104,7 +114,7 @@ The project follows Project 6 of the BASWE guide, with deliberate changes where 
 | --- | --- | --- |
 | GPT-4o or Claude Sonnet | Qwen3.5-9B, local | Local-only constraint; forces gains to come from the pipeline |
 | OpenAI text-embedding-3-small | bge-small via fastembed (ONNX, CPU) | Local, small, and dense retrieval reaches 100% right page anyway |
-| LangChain text splitters | Own structure-aware chunker (section paths, 512 tokens) | Wiki pages are structured; section paths name the page in every chunk |
+| LangChain text splitters | Own structure-aware chunker (section paths, 512 tokens) | Wiki pages are structured; section paths name the page in every chunk. Fixed-size and semantic chunking found 6 points less evidence |
 | Cross-encoder reranker | None (tested, rejected) | Every reranker lowered retrieval quality on wiki tables |
 | A confidence score | Support signals + status | No cheap signal predicted correctness |
 
@@ -118,5 +128,4 @@ The system is reliable on single-page questions; multi-step questions and the ev
 
 - **Multi-step questions:** "What should I do after beating Skeletron?" never retrieves the Dungeon loot, because the question doesn't name it. An opt-in agent mode exists but isn't the default.
 - **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge (extract claims, then verify each against its excerpt section) is the next method to try.
-- **Chunking comparison:** only the structure-aware chunker has been measured; fixed-size and semantic chunking are untested.
 - **Service gaps:** the API has no ingest endpoint or streaming yet; CI is not set up.
