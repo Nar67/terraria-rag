@@ -39,6 +39,7 @@ from ask import (LLM_TIMEOUT, LLM_URL, MAX_THINKING_TOKENS, explain, format_sour
                  thinking_options)
 from config import HERE, Progress, add_logging_args, setup_logging
 from search import open_collection
+from signals import REFUSAL  # eval.py's out-of-scope check (§66)
 
 log = logging.getLogger("rag.judge")
 
@@ -175,12 +176,12 @@ def judge_one(client, model, question, row, sources, think):
         verdict = json.loads(text[text.index("{"):text.rindex("}") + 1])
     except ValueError:
         return {"error": "no valid JSON verdict"}
-    verdict = score(verdict, sources, question.get("answerable", True))
+    verdict = score(verdict, sources, question.get("answerable", True), row["answer"])
     verdict["retried"] = retried
     return verdict
 
 
-def score(verdict, sources, answerable=True):
+def score(verdict, sources, answerable=True, answer=""):
     """Add faithful / support / rating / correct to the judge's raw verdict.
 
     A claim counts as supported only if the judge says so AND its quote really
@@ -194,22 +195,26 @@ def score(verdict, sources, answerable=True):
     claims = verdict["claims"]
     verdict["faithful"] = all(c["supported"] for c in claims)
     verdict["support"] = sum(c["supported"] for c in claims) / len(claims) if claims else 1.0
-    verdict["rating"] = rating(verdict, answerable)
+    verdict["rating"] = rating(verdict, answerable, answer)
     verdict["correct"] = verdict["rating"] == "yes"
     return verdict
 
 
-def rating(verdict, answerable=True):
+def rating(verdict, answerable=True, answer=""):
     """yes / partially / no: the judge's answers_question, with two rules.
 
     - Out-of-scope questions: a refusal is the right answer. The judge flags it
       in "refuses" or rates it "yes" (the reference says a correct answer
-      refuses); it isn't consistent about which, so either counts.
+      refuses); it isn't consistent about which, so either counts. It also
+      misses refusals that go on to list related facts ("no Diamond
+      Excalibur… the sources cover Excalibur…"): flagged 3 of 9 on the
+      baseline (§66), so eval.py's refusal pattern in the answer counts too.
     - A "yes" with a contradicted claim is only "partially": an answer that
       gets a detail wrong isn't fully right (the labels' rule). The judge
       often rated those "yes" anyway."""
     if answerable is False:
-        return "yes" if verdict["refuses"] or verdict["answers_question"] == "yes" else "no"
+        refused = verdict["refuses"] or bool(REFUSAL.search(answer))
+        return "yes" if refused or verdict["answers_question"] == "yes" else "no"
     if verdict["answers_question"] == "yes" and any(c["verdict"] == "contradicted" for c in verdict["claims"]):
         return "partially"
     return verdict["answers_question"]

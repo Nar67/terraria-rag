@@ -69,6 +69,19 @@ def test_score_rating(answers, refuses, claims, answerable, rating):
     assert scored["correct"] is (rating == "yes")
 
 
+@pytest.mark.parametrize("answer, rating", [
+    # a refusal the judge didn't flag still counts for an out-of-scope question
+    ("There is no Diamond Excalibur. The sources cover Excalibur [1]. The wiki sources don't cover this.", "yes"),
+    ("Craft it from 12 Hallowed Bars [1].", "no"),
+])
+def test_out_of_scope_refusal_in_answer(answer, rating):
+    verdict = {"claims": [], "coverage": "", "answers_question": "no", "refuses": False}
+    assert score(verdict, SOURCES, False, answer)["rating"] == rating
+    # answerable questions ignore the pattern: "no" stays "no"
+    verdict = {"claims": [], "coverage": "", "answers_question": "no", "refuses": False}
+    assert score(verdict, SOURCES, True, answer)["rating"] == "no"
+
+
 from judge import cohen_kappa  # noqa: E402
 
 
