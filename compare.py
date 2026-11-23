@@ -17,7 +17,7 @@ and still differed by only a few points (DEVLOG §24).
 - pass/fail metrics (faithful, fully answered, all facts, ...): how many
   questions B got right that A didn't and vice versa, and the exact McNemar
   test (mid-p), the usual choice for small sets.
-- graded metrics (fact share, evidence share, claims supported): mean
+- graded metrics (fact share, evidence share, context precision, claims supported): mean
   difference with a paired bootstrap 95% interval.
 p < 0.05 or an interval not containing 0 is marked with *. With ~100
 questions only differences of roughly 10+ net questions tend to reach that.
@@ -42,6 +42,7 @@ GRADED = [
     ("judge: claims supported", lambda r: r["judge"]["support"] if _judged(r) else None),
     ("eval: fact share", lambda r: r.get("facts")),
     ("eval: evidence share", lambda r: r.get("evidence")),
+    ("eval: context precision", lambda r: r.get("precision")),
 ]
 BOOTSTRAP_SAMPLES = 10_000
 

@@ -31,6 +31,14 @@ def test_score_retrieval_rank_and_evidence():
     score = score_retrieval(QUESTION, results)
     assert score["rank"] == 2 and score["page_hit"]
     assert score["evidence"] == 1.0  # the first alternative of the "a|b" evidence item matched
+    assert score["precision"] == 0.5  # one of the two chunks holds evidence
+
+
+def test_context_precision_skips_fact_sources():
+    facts = {**result("Star Cannon", "drops", "Star Cannon, Phoenix Blaster"), "kind": "facts"}
+    chunks = [result("Hardmode", "Tips", "Nothing useful here."), result("Hardmode", "Tips", "Still nothing.")]
+    score = score_retrieval(QUESTION, [facts] + chunks)
+    assert score["evidence"] == 1.0 and score["precision"] == 0.0
 
 
 @pytest.mark.parametrize("fact, answer, found", [

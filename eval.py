@@ -16,6 +16,9 @@ Retrieval, per answerable question:
 - evidence: share of the question's evidence strings found in the retrieved
   chunks' text (case-insensitive). 1.0 means everything the answer needs
   reached the prompt.
+- ctx prec (context precision): share of the retrieved wiki chunks (fact
+  sources not counted) that hold any evidence string. Low is expected for
+  list and progression questions; §71 has it per k.
 - history: whether History chunks were switched on, against whether the
   question is about versions.
 
@@ -91,11 +94,15 @@ def score_retrieval(q, results):
     text = "\n".join(r["text"] for r in results).lower()
     # An evidence item "a|b" is found when either alternative is.
     found = [e for e in q["evidence"] if any(alt.strip().lower() in text for alt in e.split("|"))]
+    # context precision: share of the wiki chunks (fact sources aside) holding any evidence
+    chunks = [r["text"].lower() for r in results if r.get("kind") != "facts"]
+    useful = [c for c in chunks if any(alt.strip().lower() in c for e in q["evidence"] for alt in e.split("|"))]
     return {
         "page_hit": rank is not None,
         "rank": rank,
         "evidence": len(found) / len(q["evidence"]),
         "missing_evidence": [e for e in q["evidence"] if e not in found],
+        "precision": len(useful) / len(chunks) if chunks else 0.0,
     }
 
 
@@ -190,7 +197,7 @@ def summarise(rows, answers):
         groups[row["category"]].append(row)
         groups["ALL"].append(row)
     lines = []
-    header = f"{'category':<16}{'n':>3}  {'hit@k':>6}  {'MRR':>5}  {'evidence':>8}  {'all ev.':>7}  {'hist ok':>7}"
+    header = f"{'category':<16}{'n':>3}  {'hit@k':>6}  {'MRR':>5}  {'evidence':>8}  {'all ev.':>7}  {'ctx prec':>8}  {'hist ok':>7}"
     if answers:
         header += f"  {'facts':>5}  {'all f.':>6}"
     lines.append(header)
@@ -204,9 +211,11 @@ def summarise(rows, answers):
                      f"  {mean(1 / r['rank'] if r['rank'] else 0 for r in ret):>5.2f}"
                      f"  {mean(r['evidence'] for r in ret):>8.0%}"
                      f"  {mean(r['evidence'] == 1 for r in ret):>7.0%}"
-                     f"  {mean(r['history_ok'] for r in ret):>7.0%}")
+                     + (f"  {mean(r['precision'] for r in ret):>8.0%}" if all("precision" in r for r in ret)
+                        else f"  {'-':>8}")
+                     + f"  {mean(r['history_ok'] for r in ret):>7.0%}")
         else:
-            line += f"  {'-':>6}  {'-':>5}  {'-':>8}  {'-':>7}  {'-':>7}"
+            line += f"  {'-':>6}  {'-':>5}  {'-':>8}  {'-':>7}  {'-':>8}  {'-':>7}"
         if answers:
             scored = [r for r in g if "facts" in r]
             if scored:
