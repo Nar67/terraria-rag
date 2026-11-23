@@ -94,3 +94,19 @@ def test_pages_named_only_as_part_of_the_asked_title_are_demoted():
     demoted = [r["id"] for r in s.search("where is the rune wizard", k=2, spell_cutoff=0)]
     assert plain[0] == "Wizard#1"            # ranked first by both rankings in the fake
     assert "Wizard#1" not in demoted         # default 0.5: the Rune Wizard pages win
+
+
+def test_spelling_fixes_unknown_words_including_swapped_letters():
+    from types import SimpleNamespace
+    from search import Searcher, bm25_tokenize
+    s = Searcher.__new__(Searcher)
+    s.title_words = ["plantera", "zenith"]
+    s.title_word_set = set(s.title_words)
+    known = bm25_tokenize(["recipe sword zenith plantera"]).vocab  # words the wiki uses
+    s.bm25 = SimpleNamespace(vocab_dict=dict(known))
+    # close enough for difflib
+    assert s.correct_spelling("zenit sword recipe", 0.85) == ("zenith sword recipe", {"zenit": "zenith"})
+    # two swapped letters score below the cutoff; the swap check catches them
+    assert s.correct_spelling("zeinth recipe", 0.85) == ("zenith recipe", {"zeinth": "zenith"})
+    # known words are never touched, even one swap away from a title word
+    assert s.correct_spelling("sword recipe", 0.85) == ("sword recipe", {})

@@ -145,6 +145,7 @@ class Searcher:
         # Words of page titles, for spelling correction ("zenit" -> "zenith").
         titles = {cid.rsplit("#", 1)[0] for cid in self.bm25_ids}
         self.title_words = sorted({w for t in titles for w in normalize(t).split() if len(w) >= 4})
+        self.title_word_set = set(self.title_words)
 
     def correct_spelling(self, query, cutoff):
         """Replace words the wiki never uses with the closest page-title word.
@@ -159,7 +160,11 @@ class Searcher:
             known = {w for w in tokens.vocab if w in self.bm25.vocab_dict}
             if not tokens.vocab or known:  # a stopword, or a word the wiki uses
                 continue
-            close = difflib.get_close_matches(word.lower(), self.title_words, n=1, cutoff=cutoff)
+            low = word.lower()
+            close = difflib.get_close_matches(low, self.title_words, n=1, cutoff=cutoff)
+            if not close:  # two swapped letters score below the cutoff: "zeinth" -> "zenith"
+                swaps = (low[:i] + low[i + 1] + low[i] + low[i + 2:] for i in range(len(low) - 1))
+                close = [w for w in swaps if w in self.title_word_set][:1]
             if close:
                 fixes[word] = close[0]
         for wrong, right in fixes.items():
