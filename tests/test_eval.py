@@ -37,6 +37,20 @@ def test_score_retrieval_rank_and_evidence():
     ("Pickaxe Axe|Drax", "You need a Drax or better.", True),
     ("200%", "It needs 200% pickaxe power.", True),
     ("Witch Doctor", "The Merchant moves in.", False),
+    # formatting differences (E.15, §70)
+    ("Key of Light", "Use **Keys of Light** to spawn one.", True),  # plural
+    ("Soul of Light", "6 Souls of Light", True),
+    ("Tinkerer's Workshop", "at a Tinkerer’s Workshop", True),  # curly apostrophe
+    ("42000", "It has 42,000 health.", True),  # thousands separator
+    ("3,640", "3640 health in Expert", True),
+    ("200%", "200 % pickaxe power", True),
+    ("12", "Solar Fragment ×12", True),
+    ("night", "use it at nighttime", True),  # words still match inside words
+    # numbers must be whole
+    ("5", "It needs 15 blocks.", False),
+    ("100", "costs 1000 coins", False),
+    ("1.4", "added in 1.4.4", False),
+    ("190", "Damage: 190.", True),
 ])
 def test_fact_found(fact, answer, found):
     assert fact_found(fact, answer) is found

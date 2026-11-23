@@ -99,8 +99,38 @@ def score_retrieval(q, results):
     }
 
 
+def norm_fact_text(text):
+    """Lowercase text with formatting differences removed: curly quotes,
+    × for x, markdown emphasis, thousands separators (42,000 -> 42000) and
+    the space in "200 %"."""
+    text = text.lower().replace("’", "'").replace("‘", "'").replace("×", " x ")
+    text = re.sub(r"[*_`]", "", text)
+    text = re.sub(r"(?<=\d)[,   ](?=\d{3}\b)", "", text)
+    text = re.sub(r"(?<=\d) +%", "%", text)
+    return re.sub(r"\s+", " ", text)
+
+
+def fact_pattern(alt):
+    """A regex for one expected fact. Words match as before, anywhere ("night"
+    finds "nighttime"), and each may be plural ("Key of Light" finds "Keys of
+    Light"); numbers at either end must be whole ("5" isn't inside "15")."""
+    text = norm_fact_text(alt.strip())
+    parts = []
+    for token in re.findall(r"\w+|[^\w\s]+|\s+", text):
+        if token.isspace():
+            parts.append(r"\s+")
+        elif token.isalpha():
+            parts.append(re.escape(token) + "(?:e?s)?")
+        else:
+            parts.append(re.escape(token))
+    before = r"(?<![\d.])" if text[:1].isdigit() else ""
+    after = r"(?!\.?\d)" if text[-1:].isdigit() else ""
+    return re.compile(before + "".join(parts) + after)
+
+
 def fact_found(fact, answer):
-    return any(alt.strip().lower() in answer.lower() for alt in fact.split("|"))
+    answer = norm_fact_text(answer)
+    return any(fact_pattern(alt).search(answer) for alt in fact.split("|"))
 
 
 def ask_model(question, results, client, model, think=None, temperature=None, max_tokens=None, seed=None,

@@ -10,7 +10,7 @@ A RAG system that answers Terraria questions from the Terraria Wiki with a local
 | --- | --- |
 | Questions in the golden set | 141 (9 out of scope) |
 | Right wiki page in the top 8 | 98% |
-| Expected facts present in the answer | 95% |
+| Expected facts present in the answer | 96% |
 | Judged faithful / fully answered | 79% / 94% |
 | Citations supported by their cited source | ≥ ~89% |
 | Out-of-scope questions refused | 9 of 9 |
@@ -51,7 +51,7 @@ Earlier in the project, hybrid beat dense-only clearly (95% vs 88% right page). 
 - **Search-time deduplication:** strategy-guide pages copy boss infoboxes word for word, which wasted 18 prompt slots across 16 questions; copies are now skipped when filling the top 8.
 - **Part-title demotion:** "Wizard" in "Where can I find the Rune Wizard?" pulled in the Wizard NPC's page; pages named only as part of a longer title are now down-weighted ("Plantera's Bulb" still keeps Plantera).
 
-Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edge is real: 2 multi-page progression questions that hybrid misses. But tested end to end, those 2 answers didn't improve (hybrid already answered them fully from other pages), and dense-only lost expected facts on 11 other questions against 2 gained (all facts 95% → 89%, p 0.01). It drops pages that keyword matching finds, such as Suspicious Looking Eye for "How do I summon the Eye of Cthulhu?". Retrieval hit rate alone would have picked the wrong mode.
+Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edge is real: 2 multi-page progression questions that hybrid misses. But tested end to end, those 2 answers didn't improve (hybrid already answered them fully from other pages), and dense-only lost expected facts on 12 other questions against 2 gained (all facts 96% → 89%, p 0.007). It drops pages that keyword matching finds, such as Suspicious Looking Eye for "How do I summon the Eye of Cthulhu?". Retrieval hit rate alone would have picked the wrong mode.
 
 **Chunking.** The structure-aware chunker (one chunk per section, its section path on the first line, 512-token limit) was compared with two common baselines, each in its own index with the same 512-token limit and History split:
 
@@ -61,7 +61,7 @@ Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edg
 | Fixed-size, 300 tokens + 50 overlap | 23,023 | 98% | 0.84 | 92% |
 | Semantic (split where neighbouring sentences' embeddings diverge) | 18,922 | 99% | 0.85 | 92% |
 
-All three find the right page; the difference is whether the chunk that carries the fact makes the top 8. Both baselines lose it mostly on the same kind of page: guide sections whose headings say what a list is (the pre-Wall of Flesh "best weapons" lists). Tested end to end, fixed-size chunks gave less complete answers but not less faithful ones: answers fully 94% → 89%, all facts 95% → 91%, faithful 79% → 80%. Read one by one, six of the losses are missing evidence (no Star Cannon for the best pre-Hardmode ranged weapon, no Guide Voodoo Doll for entering Hardmode); the model doesn't invent what's missing, it says less.
+All three find the right page; the difference is whether the chunk that carries the fact makes the top 8. Both baselines lose it mostly on the same kind of page: guide sections whose headings say what a list is (the pre-Wall of Flesh "best weapons" lists). Tested end to end, fixed-size chunks gave less complete answers but not less faithful ones: answers fully 94% → 89%, all facts 96% → 91%, faithful 79% → 80%. Read one by one, six of the losses are missing evidence (no Star Cannon for the best pre-Hardmode ranged weapon, no Guide Voodoo Doll for entering Hardmode); the model doesn't invent what's missing, it says less.
 
 A cross-encoder reranker was tested and rejected; see Negative results.
 
