@@ -92,6 +92,7 @@ def retrieve(question, searcher, book=None, k=8, mode="hybrid", history=None, ag
         from agent import research
         return research(question, searcher, agent["client"], agent["planner"], k=k, history=history,
                         on_search=agent.get("on_search", lambda query, found: None), facts=book,
+                        **agent.get("options", {}),
                         mode=mode, **knobs)
     results = searcher.search(question, k=k, mode=mode, history=history, **knobs)
     if book is not None:  # resolved stats/drops/recipes first, then the chunks

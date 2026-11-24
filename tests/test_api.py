@@ -102,3 +102,20 @@ def test_ask_is_busy_when_every_slot_is_taken(client, monkeypatch):
     assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 503
     answer_with(monkeypatch, "King Slime drops Gel [1].")
     assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 200
+
+
+def test_ask_uses_agent_mode_by_default_and_reports_its_searches(client, monkeypatch):
+    answer_with(monkeypatch, "King Slime drops the Royal Gel [1].")
+
+    def prepare(q, searcher, book, agent=None, **kw):
+        api.prepare_calls.append({"agent": agent, **kw})
+        if agent:
+            for query in (q, "Royal Gel"):  # the first search, then one of the agent's own
+                agent["on_search"](query, [])
+        return RESULTS, True
+    monkeypatch.setattr(api, "prepare", prepare)
+    body = client.post("/v1/ask", json={"question": "What does King Slime drop?"}).json()
+    assert api.prepare_calls[-1]["agent"]["planner"] == "qwen-test"
+    assert body["searches"] == ["Royal Gel"]
+    body = client.post("/v1/ask", json={"question": "What does King Slime drop?", "agent": False}).json()
+    assert api.prepare_calls[-1]["agent"] is None and body["searches"] == []

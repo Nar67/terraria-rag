@@ -9,13 +9,21 @@ everything collected, so citations, reasoning model and budget stay the same.
 
 Searches go to our own index (search.py), never to the live wiki.
 
-Used through pipeline.retrieve (ask.py --agent, eval.py --agent).
+The default since §75: the first planning prompt (AGENT_PROMPT_V1, searches
+freely) plus a filter that keeps only the found excerpts the model says are
+about each search (filter_found). On the 141 eval questions this equals
+one-shot; on the multi-hop set it answers fully 79 % vs 50 % (§73).
+
+Used through pipeline.retrieve (ask.py, the API and eval.py; --one-shot /
+"agent": false turn it off).
 """
 import json
 import logging
+import re
 
 from llm import thinking_options
 from pipeline import format_sources
+from search import normalize
 
 log = logging.getLogger("rag.agent")
 
@@ -25,15 +33,17 @@ SEARCH_K = 2       # chunks per agent search (the first search keeps its own k):
 MAX_CHUNKS = 20    # all collected chunks (~9k tokens), so the answer prompt stays a sane size
 STEP_TOKENS = 1024  # per planning turn; no reasoning, a tool call is short
 
+# prompt="v2" (§73): search only for missing pieces. Fixed over-searching but
+# under-searched multi-hop questions (79 → 67 %), so not the default.
 AGENT_PROMPT = """You gather excerpts from the Terraria Wiki so that a later step can answer a question. You don't write the answer.
 
-You get the question and the excerpts found so far. Decide what is still missing to answer it completely, for example: every item of a list the question asks for, each boss, NPC or item the excerpts only name, the next step of a progression, a requirement, a recipe ingredient.
+You get the question and the excerpts found so far. First check: do the excerpts already answer what the question asks? Usually they do. Then reply DONE without calling a tool. Extra excerpts the question doesn't need make the answer worse, not better.
 
-To choose searches you may use what you know about Terraria: if you think a boss, item, NPC, biome or page belongs in the answer but isn't in the excerpts, search for it by name. The answer will only use what the searches find, so a wrong guess costs nothing but a search.
+Search only when a part of what the question asks for is missing. Typical case: the question asks about something the excerpts only point to by name, such as the NPC that sells an item, the boss that drops it, the item that summons a boss, or the material a recipe needs, and asks where to find it, how to get it or what it requires. Then look up that one thing by its wiki page name ("Mechanic", "Life Fruit", "Truffle Worm").
 
-For each missing piece call search with a short, specific query about one thing; use wiki page names ("Queen Slime", "Duke Fishron", "Bosses"). You can call search several times at once. If a search finds nothing new, try a different, more specific query. Don't repeat a search.
+Don't search for things the question doesn't ask about: not the recipes of ingredients unless the question asks how to make them, not details of every item an excerpt mentions, not related items you can think of. Use what you know about Terraria only to name the page for a missing piece, not to collect more candidates.
 
-When the excerpts cover the question, reply DONE without calling a tool."""
+Call one search per missing piece, with a short query about one thing. Don't repeat a search or search the page the excerpts already come from."""
 
 SEARCH_TOOL = {
     "type": "function",
@@ -48,6 +58,22 @@ SEARCH_TOOL = {
     },
 }
 TOOLS = [SEARCH_TOOL]
+
+# The default agent setup (§75); eval.py --agent-options overrides it.
+AGENT_DEFAULTS = {"prompt": "v1", "filter_found": True}
+
+# Experiment options (§73); eval.py --agent-options.
+SUFFICIENCY_PROMPT = """You check whether excerpts from the Terraria Wiki are enough to answer a question completely.
+
+Reply SUFFICIENT if the excerpts contain everything the question asks for. Otherwise reply INSUFFICIENT: followed by what is missing, in a few words (at most two things). Don't answer the question."""
+
+FILTER_PROMPT = """Question: {question}
+
+A search for "{query}" found these excerpts:
+
+{excerpts}
+
+Which of these excerpts give information about "{query}" that the question needs? Reply with their numbers separated by commas, or NONE."""
 
 
 def _fact_tool(name, description, arg):
@@ -72,11 +98,31 @@ FACT_TOOLS = [
 ]
 FACT_PROMPT = """
 
+You can also look up exact data from the wiki's infoboxes, more reliable than reading tables: drops(name, mode) for what an enemy or boss drops and how often per difficulty, stats(name, mode) for its health, damage and defense, recipe(item) for how an item is crafted, conditions(name) for what makes an enemy, boss, NPC or event spawn, appear, move in or start, progression(name) for what a boss unlocks and what comes next, bosses(stage) for all bosses of a stage marked optional or not. Use them instead of a search when a missing piece is a drop, stat, recipe, spawn condition, progression step or boss list."""
+
+
+# The first agent prompts (§27, §72): search freely. The default (§75), with
+# filter_found removing what a search brings in that isn't about it.
+AGENT_PROMPT_V1 = """You gather excerpts from the Terraria Wiki so that a later step can answer a question. You don't write the answer.
+
+You get the question and the excerpts found so far. Decide what is still missing to answer it completely, for example: every item of a list the question asks for, each boss, NPC or item the excerpts only name, the next step of a progression, a requirement, a recipe ingredient.
+
+To choose searches you may use what you know about Terraria: if you think a boss, item, NPC, biome or page belongs in the answer but isn't in the excerpts, search for it by name. The answer will only use what the searches find, so a wrong guess costs nothing but a search.
+
+For each missing piece call search with a short, specific query about one thing; use wiki page names ("Queen Slime", "Duke Fishron", "Bosses"). You can call search several times at once. If a search finds nothing new, try a different, more specific query. Don't repeat a search.
+
+When the excerpts cover the question, reply DONE without calling a tool."""
+
+FACT_PROMPT_V1 = """
+
 You can also look up exact data from the wiki's infoboxes, more reliable than reading tables: drops(name, mode) for what an enemy or boss drops and how often per difficulty, stats(name, mode) for its health, damage and defense, recipe(item) for how an item is crafted, conditions(name) for what makes an enemy, boss, NPC or event spawn, appear, move in or start, progression(name) for what a boss unlocks and what comes next, bosses(stage) for all bosses of a stage marked optional or not. Use them for questions about drops, stats, crafting, spawning, progression or boss lists, and for the items, bosses or ingredients an answer depends on."""
 
 
 def research(question, searcher, client, model, k=8, history=None, steps=AGENT_STEPS,
-             on_search=lambda query, found: None, facts=None, mode="hybrid", **knobs):
+             on_search=lambda query, found: None, facts=None, mode="hybrid",
+             max_searches=None, stop_on_nothing_new=False, replace=False,
+             filter_found=AGENT_DEFAULTS["filter_found"], sufficiency=False,
+             prompt=AGENT_DEFAULTS["prompt"], keep_named=False, **knobs):
     """Collect excerpts for the question: one normal search, then the model's own.
 
     Returns (results, trace). results are numbered in order ([1] first), the
@@ -85,18 +131,43 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     called after every search or lookup, for printing. facts: a FactBook
     (facts.py) to offer the drops / stats / recipe tools and to add the fact
     sources the question clearly asks for up front, as one-shot does; None
-    for search only. mode, knobs: passed to every search (search.py)."""
-    results = (facts.for_question(question) if facts else []) + searcher.search(question, k=k, mode=mode, history=history, **knobs)
+    for search only. mode, knobs: passed to every search (search.py).
+
+    Experiment options (§73; filter_found and prompt="v1" are the defaults,
+    AGENT_DEFAULTS, the rest off): max_searches caps the tool
+    calls; stop_on_nothing_new ends the loop after a call that adds nothing;
+    replace keeps at most k wiki chunks, agent results taking the place of
+    the first search's lowest-ranked ones; filter_found keeps only the found
+    excerpts the model says are about the query; sufficiency asks a separate
+    "are these excerpts enough?" question before any search. keep_named
+    (with filter_found): excerpts from a page the query names are always
+    kept, only the rest is filtered (§74). prompt: "v1" (default, the first
+    prompt) or "v2" (searches only for missing pieces; under-searched, §73)."""
+    first_facts = facts.for_question(question) if facts else []
+    first_chunks = searcher.search(question, k=k, mode=mode, history=history, **knobs)
+    results = first_facts + first_chunks
     seen = {r["id"] for r in results}
     trace = [{"query": question, "found": [r["id"] for r in results]}]
     on_search(question, results)
+    missing = ""
+    if sufficiency:
+        verdict = _ask(client, model, SUFFICIENCY_PROMPT,
+                       f"Question: {question}\n\nExcerpts:\n\n{format_sources(results)}", 128).strip()
+        trace[0]["check"] = verdict
+        if not verdict.upper().startswith("INSUFFICIENT"):
+            return results, trace
+        missing = verdict.split(":", 1)[1].strip() if ":" in verdict else ""
     tools = TOOLS + (FACT_TOOLS if facts else [])
-    messages = [{"role": "system", "content": AGENT_PROMPT + (FACT_PROMPT if facts else "")},
-                {"role": "user", "content": f"Question: {question}\n\nExcerpts found so far:\n\n{format_sources(results)}"}]
+    system = AGENT_PROMPT + (FACT_PROMPT if facts else "") if prompt != "v1" else \
+        AGENT_PROMPT_V1 + (FACT_PROMPT_V1 if facts else "")
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": f"Question: {question}\n\nExcerpts found so far:\n\n{format_sources(results)}"
+                                            + (f"\n\nA check found this missing: {missing}" if missing else "")}]
     asked = {question.strip().lower()}
+    calls = 0
 
     for _ in range(steps):
-        if len(results) >= MAX_CHUNKS:
+        if len(results) >= MAX_CHUNKS or (max_searches is not None and calls >= max_searches):
             break
         reply = client.chat.completions.create(
             model=model, messages=messages, tools=tools, max_tokens=STEP_TOKENS,
@@ -108,19 +179,27 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
                          "tool_calls": [{"id": c.id, "type": "function",
                                          "function": {"name": c.function.name, "arguments": c.function.arguments}}
                                         for c in message.tool_calls]})
+        empty = False
         for call in message.tool_calls:
             label, found = _call(call, facts)
             if len(results) >= MAX_CHUNKS:  # say so: a silent "nothing new" misleads the model
                 content = "Not done: the excerpt limit is reached."
+            elif max_searches is not None and calls >= max_searches:
+                content = "Not done: the search limit is reached. Reply DONE."
             elif label is None:
                 content = "Not done: unknown tool or missing argument."
             elif label.lower() in asked:
                 content = "Already done."
             else:
                 asked.add(label.lower())
-                if found is None:  # a search
+                calls += 1
+                is_search = found is None
+                if is_search:
                     found = searcher.search(label, k=SEARCH_K, mode=mode, history=history, **knobs)
                 found = [r for r in found if r["id"] not in seen][:MAX_CHUNKS - len(results)]
+                if filter_found and is_search and found:
+                    found = _filter(client, model, question, label, found, keep_named)
+                empty = empty or not found
                 content = format_sources(found, start=len(results) + 1) if found else (
                     "Nothing new: the best matches are already in the excerpts." if call.function.name == "search"
                     else "No such data: check the exact page name, or search instead.")
@@ -129,7 +208,45 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
                 trace.append({"query": label, "found": [r["id"] for r in found]})
                 on_search(label, found)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+        if stop_on_nothing_new and empty:
+            break
+    if replace:  # at most k wiki chunks: agent results push out the first search's lowest-ranked ones
+        added = [r for r in results[len(first_facts) + len(first_chunks):]]
+        added_chunks = [r for r in added if r.get("kind") != "facts"][:k]
+        keep = first_chunks[:max(0, k - len(added_chunks))]
+        results = first_facts + keep + [r for r in added if r.get("kind") == "facts" or r in added_chunks]
     return results, trace
+
+
+def _ask(client, model, system, user, max_tokens):
+    reply = client.chat.completions.create(
+        model=model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+        max_tokens=max_tokens, extra_body=thinking_options(False))
+    return reply.choices[0].message.content or ""
+
+
+def _named(title, query):
+    """Whether the query names the page: "Blade of Grass drop source" names
+    "Blade of Grass" (whole words, case and punctuation ignored)."""
+    t, q = normalize(title), normalize(query)
+    return bool(t) and re.search(rf"(?<!\w){re.escape(t)}(?!\w)", q) is not None
+
+
+def _filter(client, model, question, query, found, keep_named=False):
+    """The found excerpts the model says are about the query (all of them if
+    its reply can't be read). keep_named: excerpts from a page the query
+    names are kept without asking; the model only judges the others."""
+    if keep_named:
+        named = [r for r in found if _named(r["title"], query)]
+        rest = [r for r in found if r not in named]
+        return [r for r in found if r in named or r in (_filter(client, model, question, query, rest) if rest else [])]
+    reply = _ask(client, model, "You pick relevant excerpts. Reply only with numbers or NONE.",
+                 FILTER_PROMPT.format(question=question, query=query, excerpts=format_sources(found)), 32)
+    if reply.strip().upper().startswith("NONE"):
+        return []
+    picked = {int(n) for n in re.findall(r"\d+", reply)}
+    kept = [r for i, r in enumerate(found, 1) if i in picked]
+    return kept if picked else found
 
 
 def _call(call, facts):

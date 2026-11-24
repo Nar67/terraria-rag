@@ -32,6 +32,11 @@ def fake_client(turns):
 S = agent.SEARCH_K
 
 
+def research_nofilter(*args, **kwargs):
+    """agent.research without the default filter (§75): tests of the search loop itself."""
+    return agent.research(*args, filter_found=False, **kwargs)
+
+
 @pytest.mark.parametrize("turns, queries, chunks", [
     ([[]], ["Q"], 8),                                                    # first search covers it
     ([["Queen Slime"], []], ["Q", "Queen Slime"], 8 + S),                # one extra search
@@ -39,7 +44,7 @@ S = agent.SEARCH_K
     ([["Queen Slime"], ["queen slime"], []], ["Q", "Queen Slime"], 8 + S),  # a repeated search is refused
 ])
 def test_research(turns, queries, chunks):
-    results, trace = agent.research("Q", FakeSearcher(), fake_client(turns), "m", k=8)
+    results, trace = research_nofilter("Q", FakeSearcher(), fake_client(turns), "m", k=8)
     assert [t["query"] for t in trace] == queries
     assert len(results) == chunks
     assert len({r["id"] for r in results}) == len(results)  # no chunk twice
@@ -48,14 +53,14 @@ def test_research(turns, queries, chunks):
 def test_research_stops_at_chunk_limit():
     """Searches past the limit are refused (and said so), never silently empty."""
     turn = [f"topic {i}" for i in range(20)]
-    results, trace = agent.research("Q", FakeSearcher(), fake_client([turn, turn]), "m", k=8)
+    results, trace = research_nofilter("Q", FakeSearcher(), fake_client([turn, turn]), "m", k=8)
     assert len(results) == agent.MAX_CHUNKS
     assert all(t["found"] for t in trace)  # no search recorded as finding nothing
 
 
 def test_research_step_limit():
     many = [[f"topic {i}"] for i in range(10)]
-    results, trace = agent.research("Q", FakeSearcher(), fake_client(many), "m", k=1)
+    results, trace = research_nofilter("Q", FakeSearcher(), fake_client(many), "m", k=1)
     assert len(trace) == 1 + agent.AGENT_STEPS
 
 
@@ -80,7 +85,7 @@ def test_fact_tools(monkeypatch):
         calls = next(replies)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=calls or None))])
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    results, trace = agent.research("Q", FakeSearcher(), client, "m", k=2, facts=Book())
+    results, trace = research_nofilter("Q", FakeSearcher(), client, "m", k=2, facts=Book())
     assert [r["id"] for r in results][-1] == "facts:drops:King Slime"
     assert [t["query"] for t in trace] == ["Q", "drops(King Slime, expert)", "stats(Nobody)"]
     assert trace[-1]["found"] == []

@@ -6,7 +6,7 @@
 
 A RAG system that answers Terraria questions from the Terraria Wiki with a local 9B model, and a measurement setup that tells me which changes actually help. On a 141-question golden set it finds the right wiki page 98% of the time, 79% of answers are judged fully faithful to their sources, 94% answer the question fully, and at least ~89% of citations are supported by the source they point to.
 
-| Measure (baseline `defaults-v2`) | Value |
+| Measure (baseline `defaults-v3`, agent mode) | Value |
 | --- | --- |
 | Questions in the golden set | 141 (9 out of scope) |
 | Right wiki page in the top 8 | 98% |
@@ -14,7 +14,7 @@ A RAG system that answers Terraria questions from the Terraria Wiki with a local
 | Judged faithful / fully answered | 79% / 94% |
 | Citations supported by their cited source | ≥ ~89% |
 | Out-of-scope questions refused | 9 of 9 |
-| Full eval run (141 questions) | 61 min, median 25 s per answer |
+| Full eval run (141 questions) | 83 min in agent mode (61 min one-shot) |
 
 The main lesson: most of the gains came from fixing data the model misread, and about half of what I tried didn't help. Both are documented below with numbers.
 
@@ -62,6 +62,16 @@ Hybrid stays the default anyway. Retrieval is deterministic, so dense-only's edg
 | Semantic (split where neighbouring sentences' embeddings diverge) | 18,922 | 99% | 0.85 | 92% |
 
 All three find the right page; the difference is whether the chunk that carries the fact makes the top 8. Both baselines lose it mostly on the same kind of page: guide sections whose headings say what a list is (the pre-Wall of Flesh "best weapons" lists). Tested end to end, fixed-size chunks gave less complete answers but not less faithful ones: answers fully 94% → 89%, all facts 96% → 91%, faithful 79% → 80%. Read one by one, six of the losses are missing evidence (no Star Cannon for the best pre-Hardmode ranged weapon, no Guide Voodoo Doll for entering Hardmode); the model doesn't invent what's missing, it says less.
+
+**Agent mode for multi-hop questions.** Some answers live on a page the question doesn't name: "Where do I find the NPC that sells Wire?" needs the Mechanic's page, which one search for the question rarely finds. On a separate set of 24 such questions, one-shot retrieval brought the needed evidence for only 8. In agent mode (the default) the model reads the first excerpts, searches the local index for what is missing, and a filter keeps only the found excerpts that are about each search.
+
+| Mode | Multi-hop (24): fully answered | Main set (141): fully answered | Time for 141 |
+| --- | --- | --- | --- |
+| One-shot | 50% | 94% | 61 min |
+| Agent, unfiltered | 79% | 91% | 81 min |
+| Agent + filter (default) | 79% | 94% | 83 min |
+
+Unfiltered, the agent searched too much on ordinary questions (up to 11 searches for one recipe) and the extra related-but-useless excerpts made answers worse. The filter removed those losses without losing the multi-hop gain (50% → 79%, p 0.02). A prompt that told the planner to search less, a search cap and a "is this enough?" check all cut the multi-hop gain or never let the agent search; the 9B model judged almost every context "sufficient".
 
 A cross-encoder reranker was tested and rejected; see Negative results.
 
@@ -126,6 +136,6 @@ The project follows Project 6 of the BASWE guide, with deliberate changes where 
 
 The system is reliable on single-page questions; multi-step questions and the evaluation's own precision are the main gaps.
 
-- **Multi-step questions:** "What should I do after beating Skeletron?" never retrieves the Dungeon loot, because the question doesn't name it. An opt-in agent mode exists but isn't the default.
+- **Multi-step questions:** agent mode answers most questions that need a second page, but still misses some: for "What should I do after beating Skeletron?" it searches Skeletron's progression, not the Dungeon's loot. It also costs about a third more time per run.
 - **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge (extract claims, then verify each against its excerpt section) is the next method to try.
 - **Service gaps:** the API has no ingest endpoint or streaming yet; CI is not set up.

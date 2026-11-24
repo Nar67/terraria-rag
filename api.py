@@ -7,7 +7,8 @@
 Endpoints:
 - POST /v1/ask        answer, status, support signals (signals.py), numbered
                       sources with a "cited" flag; closest pages when the
-                      answer is "not found"; mode = hybrid / vector / bm25
+                      answer is "not found"; mode = hybrid / vector / bm25;
+                      agent mode by default ("agent": false = one search)
 - POST /v1/search     the sources only, no model (compare search modes)
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
@@ -49,6 +50,8 @@ class AskRequest(BaseModel):
     think: bool | None = Field(None, description="reasoning on/off; None = default (on, off for fast lookups)")
     history: bool | None = Field(None, description="include History (changelog) chunks; None = decide from the question")
     mode: Literal["hybrid", "vector", "bm25"] = Field("hybrid", description="search: hybrid (default), dense-only or keyword-only")
+    agent: bool = Field(True, description="the model searches the local index for what is missing (agent.py); "
+                                          "false = one search with the question (faster)")
 
 
 class Source(BaseModel):
@@ -94,6 +97,7 @@ class AskResponse(BaseModel):
     sources: list[Source]
     closest_pages: list[Page] = []
     lookup: bool
+    searches: list[str] = Field([], description="the agent's own searches after the first one")
     model: str
     seconds: float
     budget_forced: bool
@@ -130,17 +134,23 @@ app = FastAPI(title="terraria-rag", version="1.0",
 def ask(req: AskRequest):
     s = load()
     started = time.time()
-    results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode, history=req.history,
-                              think=req.think)
-    if not results:
-        raise HTTPException(404, "no matching wiki excerpts found")
-    think = False if lookup else req.think
     # One local GPU: answers beyond MAX_PARALLEL wait for a slot, and past
     # QUEUE_WAIT get a 503 instead of timing out on the model server (§68).
+    # The slot covers the agent's searches too: planning them uses the model.
     if not GENERATING.acquire(timeout=QUEUE_WAIT):
         raise HTTPException(503, f"busy: {MAX_PARALLEL} answer(s) being written; try again shortly",
                             headers={"Retry-After": "30"})
+    searches = []
     try:
+        agent = None
+        if req.agent:
+            agent = {"client": s["client"], "planner": pick_model(s["client"], think=False),
+                     "on_search": lambda query, found: searches.append(query)}
+        results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode,
+                                  history=req.history, think=req.think, agent=agent)
+        if not results:
+            raise HTTPException(404, "no matching wiki excerpts found")
+        think = False if lookup else req.think
         model = pick_model(s["client"], think=think)
         out = generate(s["client"], model, build_messages(req.question, results, lookup), think)
     except openai.OpenAIError as e:
@@ -155,7 +165,7 @@ def ask(req: AskRequest):
         question=req.question, answer=out["answer"], status=sig["status"],
         signals=Signals(**{k: v for k, v in sig.items() if k != "status"}), sources=sources,
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
-        lookup=lookup, model=model, seconds=round(time.time() - started, 1),
+        lookup=lookup, searches=searches[1:], model=model, seconds=round(time.time() - started, 1),
         budget_forced=out["budget_forced"], cut_off=out["cut_off"])
 
 

@@ -7,11 +7,13 @@ Usage:
     uv run ask.py "Zenith recipe" --show-sources   # also print the retrieved chunks
     uv run ask.py "Zenith recipe" --dry-run        # print the prompt, call nothing
     uv run ask.py "best pre-hardmode armor" --think
-    uv run ask.py "which hardmode bosses are optional" --agent   # model searches several times
+    uv run ask.py "Zenith recipe" --one-shot       # one search, no agent (faster)
 
-How it works: search.py finds the top chunks (hybrid search), they go into the
-prompt numbered [1], [2], ..., and the model answers from them only, citing
-the numbers. The cited wiki pages are listed under the answer.
+How it works: search.py finds the top chunks (hybrid search); in agent mode
+(the default, agent.py) the model then searches the local index for what is
+still missing, keeping only excerpts about each search. The sources go into
+the prompt numbered [1], [2], ..., and the model answers from them only,
+citing the numbers. The cited wiki pages are listed under the answer.
 
 The model is any OpenAI-compatible chat server (llm.py):
 - RAG_LLM_URL    server address (default http://localhost:11434/v1, Ollama)
@@ -71,14 +73,14 @@ def ask(question, searcher, client, model, args, planner=None, book=None):
     """Answer one question. planner: the model that chooses searches in --agent
     mode. book: the FactBook (facts.py), None with --no-facts."""
     agent = None
-    if args.agent:
+    if args.agent and not args.dry_run:  # --dry-run calls no model, so no agent searches
         def show_search(query, found):
             titles = ", ".join(dict.fromkeys(r["title"] for r in found)) or "nothing new"
             print(f"{DIM}search: {query}  ->  {len(found)} chunks: {titles}{RESET}")
         agent = {"client": client, "planner": planner, "on_search": show_search}
     results, lookup = prepare(question, searcher, book, args.k, args.mode, args.history,
                               args.fast_lookups, args.think, agent)
-    if args.agent:
+    if agent:
         print()
     if args.show_sources or args.dry_run:
         include = searcher.query_plan(question, args.history)[2]
@@ -144,8 +146,9 @@ def main():
                     help="sampling temperature (default: the model's own setting)")
     ap.add_argument("--show-sources", action="store_true", help="list the retrieved chunks before the answer")
     ap.add_argument("--dry-run", action="store_true", help="print the prompt and stop; no model needed")
-    ap.add_argument("--agent", action="store_true",
-                    help="let the model search the local index several times before answering (agent.py)")
+    ap.add_argument("--one-shot", dest="agent", action="store_false",
+                    help="search once with the question; by default the model searches the local index "
+                         "for what is missing before answering (agent mode, agent.py)")
     ap.add_argument("--no-facts", dest="facts", action="store_false",
                     help="don't add fact sources (NPC stats, drops, recipes from facts.py)")
     ap.add_argument("--no-fast-lookups", dest="fast_lookups", action="store_false",
@@ -167,7 +170,7 @@ def main():
         try:
             if model is None and not args.dry_run:
                 model = pick_model(client, args.think)
-            if args.agent and planner is None:  # choosing searches needs no reasoning: fast, repeatable
+            if args.agent and not args.dry_run and planner is None:  # choosing searches needs no reasoning: fast, repeatable
                 planner = pick_model(client, think=False)
             ask(question, searcher, client, model, args, planner, book)
         except openai.OpenAIError as e:

@@ -7,7 +7,8 @@ Usage:
     uv run eval.py --misses             # also list what was retrieved for failures
     uv run eval.py --only misspelled    # one category, or a question id
     uv run eval.py --save runs/base.json
-    uv run eval.py --answers            # also ask the model (see ask.py for RAG_LLM_*)
+    uv run eval.py --answers            # also ask the model (see ask.py for RAG_LLM_*);
+                                        # agent mode (agent.py) unless --one-shot
 
 Retrieval, per answerable question:
 - page hit: a retrieved chunk comes from one of the expected pages (or,
@@ -224,6 +225,34 @@ def summarise(rows, answers):
     return "\n".join(lines)
 
 
+AGENT_OPTIONS = {"max_searches": int, "stop_on_nothing_new": bool, "replace": bool, "filter_found": bool,
+                 "sufficiency": bool, "prompt": str, "keep_named": bool}
+
+
+def parse_agent_options(text):
+    """"max_searches=2,replace,filter_found=false" ->
+    {"max_searches": 2, "replace": True, "filter_found": False}."""
+    options = {}
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        name, _, value = part.partition("=")
+        if name not in AGENT_OPTIONS:
+            raise argparse.ArgumentTypeError(f"unknown agent option {name!r} (known: {', '.join(AGENT_OPTIONS)})")
+        kind = AGENT_OPTIONS[name]
+        if kind is bool:  # "filter_found" or "filter_found=false"
+            options[name] = value.strip().lower() not in ("0", "false", "no", "off")
+        else:
+            options[name] = kind(value)
+    return options
+
+
+def agent_settings(args):
+    """The agent options a run really used: agent.py's defaults plus --agent-options."""
+    if not args.agent:
+        return {}
+    from agent import AGENT_DEFAULTS  # imports the model client: only in agent runs
+    return {**AGENT_DEFAULTS, **args.agent_options}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-k", type=int, default=8, help="chunks retrieved per question (default 8, as ask.py)")
@@ -243,9 +272,15 @@ def main():
     ap.add_argument("--only", help="run one category or one question id")
     ap.add_argument("--misses", action="store_true", help="list the retrieved chunks of imperfect questions")
     ap.add_argument("--answers", action="store_true", help="also ask the model and check the answers")
-    ap.add_argument("--agent", action="store_true",
-                    help="retrieve with agent mode (the model searches several times, agent.py); "
-                         "retrieval scores then cover all collected chunks, not just k")
+    agent_mode = ap.add_mutually_exclusive_group()
+    agent_mode.add_argument("--agent", dest="agent", action="store_true", default=None,
+                            help="retrieve with agent mode (the model searches several times, agent.py); the "
+                                 "default with --answers; retrieval scores then cover all collected chunks")
+    agent_mode.add_argument("--one-shot", dest="agent", action="store_false",
+                            help="one search per question, no agent (the default without --answers)")
+    ap.add_argument("--agent-options", type=parse_agent_options, default={},
+                    help="with --agent, experiment options (§73), comma-separated: max_searches=N, "
+                         "stop_on_nothing_new, replace, filter_found, keep_named, sufficiency, prompt=v1|v2")
     ap.add_argument("--temperature", default="model",
                     help='with --answers: sampling temperature; "model" (default) sends none, so the '
                          "model's own setting (e.g. from an Ollama Modelfile) applies")
@@ -267,6 +302,8 @@ def main():
     args = ap.parse_args()
     setup_logging(args)
 
+    if args.agent is None:  # agent mode answers by default (§75); retrieval-only runs stay model-free
+        args.agent = args.answers
     questions = load_questions(args.questions, args.only)
     searcher = Searcher()
     from facts import open_factbook
@@ -297,7 +334,7 @@ def main():
     for q in questions:
         # the same path as ask.py and the API (pipeline.py); retrieval is
         # scored on the full list, the model sees for_model's
-        agent = {"client": client, "planner": planner} if args.agent else None
+        agent = {"client": client, "planner": planner, "options": args.agent_options} if args.agent else None
         results, trace = retrieve(q["question"], searcher, book, k=args.k, mode=args.mode, agent=agent, **knobs)
         history_on = searcher.query_plan(q["question"], spell_cutoff=knobs.get("spell_cutoff"))[2]
         row = {"id": q["id"], "category": q["category"], "question": q["question"],
@@ -361,7 +398,8 @@ def main():
     print(summarise(rows, args.answers))
     if args.save:
         args.save.parent.mkdir(parents=True, exist_ok=True)
-        args.save.write_text(json.dumps({"mode": args.mode, "agent": args.agent, "k": args.k, "tuning": settings,
+        args.save.write_text(json.dumps({"mode": args.mode, "agent": args.agent,
+                                         "agent_options": agent_settings(args), "k": args.k, "tuning": settings,
                                          "budget": args.budget, "fast_lookups": args.fast_lookups,
                                          "questions": relative(args.questions), **index, "rows": rows},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
