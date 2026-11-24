@@ -34,8 +34,12 @@ def client(monkeypatch):
 
 
 def answer_with(monkeypatch, text):
-    monkeypatch.setattr(api, "generate", lambda client, model, messages, think:
-                        {"answer": text, "budget_forced": False, "cut_off": False})
+    def generate(client, model, messages, think, on_reasoning=lambda t: None, on_answer=lambda t: None):
+        on_reasoning("thinking...")
+        for word in text.split(" "):  # streamed word by word, like the real one
+            on_answer(word + " ")
+        return {"answer": text, "budget_forced": False, "cut_off": False}
+    monkeypatch.setattr(api, "generate", generate)
 
 
 def test_ask_answered(client, monkeypatch):
@@ -119,3 +123,40 @@ def test_ask_uses_agent_mode_by_default_and_reports_its_searches(client, monkeyp
     assert body["searches"] == ["Royal Gel"]
     body = client.post("/v1/ask", json={"question": "What does King Slime drop?", "agent": False}).json()
     assert api.prepare_calls[-1]["agent"] is None and body["searches"] == []
+
+
+
+def sse_events(response):
+    """[(event, data)] from a text/event-stream body."""
+    out = []
+    for block in response.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], __import__("json").loads(lines["data"])))
+    return out
+
+
+def test_ask_stream_sends_searches_sources_text_then_the_same_answer(client, monkeypatch):
+    text = "King Slime drops the Royal Gel [1]."
+    answer_with(monkeypatch, text)
+
+    def prepare(q, searcher, book, agent=None, **kw):
+        for query in (q, "Royal Gel"):
+            agent["on_search"](query, RESULTS[:1])
+        return RESULTS, False
+    monkeypatch.setattr(api, "prepare", prepare)
+    r = client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    events = sse_events(r)
+    kinds = [e for e, _ in events]
+    assert kinds[:3] == ["search", "sources", "reasoning"] and kinds[-1] == "done"
+    assert events[0][1] == {"query": "Royal Gel", "pages": ["King Slime"]}
+    assert "".join(d["text"] for e, d in events if e == "answer").strip() == text
+    done = events[-1][1]
+    assert done == client.post("/v1/ask", json={"question": "What does King Slime drop?"}).json() | {
+        "seconds": done["seconds"]}
+
+
+def test_ask_stream_reports_errors_as_events(client, monkeypatch):
+    monkeypatch.setattr(api, "prepare", lambda q, searcher, book, **kw: ([], False))
+    events = sse_events(client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"}))
+    assert events == [("error", {"status": 404, "detail": "no matching wiki excerpts found"})]

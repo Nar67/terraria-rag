@@ -3,11 +3,14 @@
     uv run uvicorn api:app --host 127.0.0.1 --port 8000      # the API
     uv run --group ui streamlit run dashboard.py              # this page
 
-Ask a question and see the answer with clickable citations, its status and
-support signals, the ranked sources (cited ones marked), the closest pages for
-a "not found" answer, and optionally the retrieval of hybrid vs dense-only
-search side by side (POST /v1/search: sources only, no model).
+Ask a question and watch it being answered (POST /v1/ask/stream): the agent's
+searches, the model thinking, then the answer word by word. Then the answer
+with clickable citations, its status and support signals, the ranked sources
+(cited ones marked), the closest pages for a "not found" answer, and
+optionally the retrieval of hybrid vs dense-only search side by side
+(POST /v1/search: sources only, no model).
 """
+import json
 import os
 import re
 
@@ -54,6 +57,20 @@ def call(method, path, **kw):
     return r.json()
 
 
+def stream_events(path, body):
+    """(event, data) pairs from a Server-Sent Events response, as they arrive."""
+    with httpx.Client(base_url=API, timeout=600) as c, c.stream("POST", path, json=body) as r:
+        if r.status_code >= 400:
+            r.read()
+            raise RuntimeError(f"{r.status_code}: {r.text}")
+        event = None
+        for line in r.iter_lines():
+            if line.startswith("event: "):
+                event = line[len("event: "):]
+            elif line.startswith("data: "):
+                yield event, json.loads(line[len("data: "):])
+
+
 def main():
     import streamlit as st
 
@@ -69,6 +86,9 @@ def main():
                              help="default: on, but off for plain drops/stats lookups (fast)")
         mode = st.radio("Search", ["hybrid", "vector", "bm25"], horizontal=True,
                         format_func={"hybrid": "hybrid", "vector": "dense only", "bm25": "keyword only"}.get)
+        agent = st.toggle("Agent mode", value=True,
+                          help="the model searches the wiki again for what the first search missed "
+                               "(slower; off = one search)")
         compare = st.toggle("Compare retrieval: hybrid vs dense-only", help="sources only, no extra answer")
         st.divider()
         try:
@@ -83,14 +103,44 @@ def main():
     question = st.text_input("Question", placeholder="How do I summon the Eye of Cthulhu?")
     if not st.button("Ask", type="primary", disabled=not question.strip()):
         return
-    body = {"question": question, "k": k, "mode": mode,
+    body = {"question": question, "k": k, "mode": mode, "agent": agent,
             "think": {"default": None, "on": True, "off": False}[reasoning]}
+    progress = st.status("Searching the wiki…", expanded=False)
+    answer_box = st.empty()
+    ans, thought, text, events = None, [], [], 0
     try:
-        with st.spinner("Searching the wiki and writing the answer (5 s – 1 min)…"):
-            ans = call("POST", "/v1/ask", json=body)
+        for event, data in stream_events("/v1/ask/stream", body):
+            events += 1
+            if event == "search":
+                progress.write(f"Searched **{data['query']}** → {', '.join(data['pages']) or 'nothing new'}")
+                progress.update(label=f"Searching: {data['query']}…")
+            elif event == "sources":
+                progress.update(label=f"{len(data['sources'])} sources · "
+                                      + ("writing…" if data["lookup"] else "thinking…"))
+            elif event == "reasoning":
+                thought.append(data["text"])
+                if events % 25 == 0:  # don't redraw on every token
+                    progress.update(label=f"Thinking… ({len(''.join(thought).split())} words)")
+            elif event == "answer":
+                if not text:
+                    progress.update(label="Writing the answer…")
+                text.append(data["text"])
+                answer_box.markdown("".join(text) + " ▌")
+            elif event == "done":
+                ans = data
+            elif event == "error":
+                raise RuntimeError(f"{data['status']}: {data['detail']}")
     except Exception as e:  # noqa: BLE001
+        progress.update(label="Failed", state="error")
         st.error(str(e))
         return
+    if thought:
+        with progress:
+            st.caption("Reasoning")
+            st.text("".join(thought).strip())
+    searched = f"{len(ans['searches'])} agent search{'es' if len(ans['searches']) != 1 else ''}" if agent else "one search"
+    progress.update(label=f"Done · {searched} · {ans['seconds']} s", state="complete")
+    answer_box.empty()
 
     st.markdown(f"{status_badge(ans['status'])} · {ans['seconds']} s · {ans['model']}"
                 + (" · fast lookup" if ans["lookup"] else "")

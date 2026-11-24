@@ -9,6 +9,10 @@ Endpoints:
                       sources with a "cited" flag; closest pages when the
                       answer is "not found"; mode = hybrid / vector / bm25;
                       agent mode by default ("agent": false = one search)
+- POST /v1/ask/stream the same answer as Server-Sent Events, as it is written:
+                      "search" (each agent search), "sources", "reasoning"
+                      and "answer" (text as it comes), then "done" with the
+                      /v1/ask JSON, or "error" with status and detail
 - POST /v1/search     the sources only, no model (compare search modes)
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
@@ -22,7 +26,9 @@ Only RAG_API_MAX_PARALLEL answers (default 1) are written at once; others wait
 up to RAG_API_QUEUE_WAIT s (default 120), then get a 503 with Retry-After. A
 client that disconnects doesn't stop its answer.
 """
+import json
 import os
+import queue
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -30,6 +36,7 @@ from typing import Literal
 
 import openai
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from llm import LLM_URL, explain, generate, make_client, pick_model
@@ -130,8 +137,15 @@ app = FastAPI(title="terraria-rag", version="1.0",
               lifespan=lifespan)
 
 
-@app.post("/v1/ask", response_model=AskResponse)
-def ask(req: AskRequest):
+def _source(n, r, cited=False):
+    return Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"], cited=cited)
+
+
+def answer(req, emit=lambda event, data: None):
+    """The /v1/ask answer. emit(event, data) is called as it is made: "search"
+    for each agent search after the first, "sources" before the model writes,
+    "reasoning" and "answer" with text as it comes (used by /v1/ask/stream).
+    Raises HTTPException (404 nothing found, 503 busy or model server down)."""
     s = load()
     started = time.time()
     # One local GPU: answers beyond MAX_PARALLEL wait for a slot, and past
@@ -141,32 +155,69 @@ def ask(req: AskRequest):
         raise HTTPException(503, f"busy: {MAX_PARALLEL} answer(s) being written; try again shortly",
                             headers={"Retry-After": "30"})
     searches = []
+
+    def on_search(query, found):
+        searches.append(query)
+        if len(searches) > 1:  # the first search is the question itself
+            emit("search", {"query": query, "pages": list(dict.fromkeys(r["title"] for r in found))})
     try:
         agent = None
         if req.agent:
-            agent = {"client": s["client"], "planner": pick_model(s["client"], think=False),
-                     "on_search": lambda query, found: searches.append(query)}
+            agent = {"client": s["client"], "planner": pick_model(s["client"], think=False), "on_search": on_search}
         results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode,
                                   history=req.history, think=req.think, agent=agent)
         if not results:
             raise HTTPException(404, "no matching wiki excerpts found")
+        emit("sources", {"lookup": lookup, "sources": [_source(n, r).model_dump() for n, r in enumerate(results, 1)]})
         think = False if lookup else req.think
         model = pick_model(s["client"], think=think)
-        out = generate(s["client"], model, build_messages(req.question, results, lookup), think)
+        out = generate(s["client"], model, build_messages(req.question, results, lookup), think,
+                       on_reasoning=lambda text: emit("reasoning", {"text": text}),
+                       on_answer=lambda text: emit("answer", {"text": text}))
     except openai.OpenAIError as e:
         raise HTTPException(503, explain(e) or str(e)) from e
     finally:
         GENERATING.release()
     sig = answer_signals(req.question, results, out["answer"])
-    sources = [Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"],
-                      cited=n in sig["cited"])
-               for n, r in enumerate(results, 1)]
     return AskResponse(
         question=req.question, answer=out["answer"], status=sig["status"],
-        signals=Signals(**{k: v for k, v in sig.items() if k != "status"}), sources=sources,
+        signals=Signals(**{k: v for k, v in sig.items() if k != "status"}),
+        sources=[_source(n, r, n in sig["cited"]) for n, r in enumerate(results, 1)],
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
         lookup=lookup, searches=searches[1:], model=model, seconds=round(time.time() - started, 1),
         budget_forced=out["budget_forced"], cut_off=out["cut_off"])
+
+
+@app.post("/v1/ask", response_model=AskResponse)
+def ask(req: AskRequest):
+    return answer(req)
+
+
+def _sse(event, data):
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/v1/ask/stream")
+def ask_stream(req: AskRequest):
+    """The /v1/ask answer as Server-Sent Events while it is written (see the
+    module docstring). The answer runs in a worker thread; like /v1/ask, a
+    client that disconnects doesn't stop it."""
+    events = queue.Queue()
+
+    def work():
+        try:
+            events.put(("done", answer(req, lambda event, data: events.put((event, data))).model_dump()))
+        except HTTPException as e:
+            events.put(("error", {"status": e.status_code, "detail": e.detail}))
+        except Exception as e:  # noqa: BLE001  (report it to the client instead of hanging the stream)
+            events.put(("error", {"status": 500, "detail": str(e)}))
+        events.put(None)
+    threading.Thread(target=work, daemon=True).start()
+
+    def stream():
+        while (item := events.get()) is not None:
+            yield _sse(*item)
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/v1/search", response_model=SearchResponse)
@@ -176,8 +227,7 @@ def search(req: SearchRequest):
     s = load()
     results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode, history=req.history)
     return SearchResponse(question=req.question, mode=req.mode, lookup=lookup,
-                          sources=[Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"])
-                                   for n, r in enumerate(results, 1)])
+                          sources=[_source(n, r) for n, r in enumerate(results, 1)])
 
 
 @app.get("/v1/documents")
