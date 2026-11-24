@@ -332,8 +332,12 @@ def main():
         log.info(f"judging {len(rows)} answers from {args.run.name} with {model}")
         progress = Progress(len(rows))
         for n, row in enumerate(rows, 1):
-            row["judge"] = judge_one(client, model, questions[row["id"]], row,
-                                     load_sources(collection, row["retrieved"]), think)
+            try:
+                sources = load_sources(collection, row["retrieved"])
+            except KeyError as e:  # an old run whose chunks were re-extracted since: skip that answer only
+                row["judge"] = {"error": str(e).strip("'")}
+            else:
+                row["judge"] = judge_one(client, model, questions[row["id"]], row, sources, think)
             v = row["judge"]
             if "error" in v:
                 print(f"{progress.step()} ERR {row['id']:<26} {v['error']}", flush=True)
