@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Crafting trees from the wiki's recipe tables, drawn like the wiki's.
+
+Usage:
+    uv run trees.py "Zenith"                     # text tree + trees/Zenith.html
+    uv run trees.py "Terra Blade" --depth 3      # stop after 3 levels
+    uv run trees.py "Night's Edge" --no-html     # text only
+
+The recipes come from index/facts.json (facts.py: every `table.recipes` on the
+saved wiki pages). An item's tree is its recipe, then each ingredient's
+recipe, down to materials nobody crafts (ores, Gel, Wood). The recipe graph
+also holds things that aren't crafting, so a recipe is skipped when it is:
+- a Shimmer transmutation, an Extractinator result, or has no station
+  (wood-type conversions);
+- a reverse craft: an ingredient is itself made from the result (Iron Bar
+  from Iron Fences, Wood from Wood Shelves).
+Of the rest, the first recipe listed on the result's own page is used; the
+others are counted as alternatives ("or 1 other recipe", e.g. the Crimson
+version). The HTML page shows each item with its wiki sprite, amount and
+crafting station, plus the raw materials the whole tree needs.
+"""
+import argparse
+import gzip
+import html
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import quote
+
+from config import HERE, INDEX_DIR
+
+HTML_DIR = HERE / "html"  # the saved wiki pages (download.py)
+FACTS = INDEX_DIR / "facts.json"
+OUT_DIR = HERE / "trees"
+WIKI = "https://terraria.wiki.gg"
+NOT_CRAFTING = {"", "Shimmer", "Chlorophyte Extractinator"}
+MAX_DEPTH = 8
+
+
+def load_recipes(path=FACTS):
+    """result name -> its recipes, in the order the wiki lists them."""
+    by_result = defaultdict(list)
+    for r in json.loads(Path(path).read_text(encoding="utf-8"))["recipes"]:
+        by_result[r["result"]].append(r)
+    return by_result
+
+
+def page_of(name):
+    return name.replace(" ", "_")
+
+
+def crafting_recipes(item, recipes):
+    """The recipes that really craft `item` (see the module docstring), the
+    one on the item's own page first."""
+    def is_reverse(r):
+        return any(any(i["item"] == item for i in other["ingredients"])
+                   for ing in r["ingredients"] for other in recipes.get(ing["item"], []))
+    good = [r for r in recipes.get(item, [])
+            if r["station"].split(" (")[0] not in NOT_CRAFTING and r["ingredients"] and not is_reverse(r)]
+    return sorted(good, key=lambda r: r["page"] != page_of(item))  # stable: wiki order otherwise
+
+
+def build(item, recipes, amount=1, depth=MAX_DEPTH, path=()):
+    """{"item", "amount", "station", "alternatives", "children"} for `item`,
+    `amount` of it. Leaves: base materials, cycles, or the depth limit."""
+    node = {"item": item, "amount": amount, "station": None, "alternatives": 0, "children": []}
+    options = crafting_recipes(item, recipes) if depth > 0 and item not in path else []
+    if not options:
+        return node
+    recipe = options[0]
+    made = to_int(recipe["amount"]) or 1
+    batches = -(-amount // made)  # recipes make `made` at once: round up
+    node.update(station=recipe["station"], alternatives=len(options) - 1, made=made)
+    node["children"] = [build(i["item"], recipes, (to_int(i["amount"]) or 1) * batches, depth - 1, path + (item,))
+                        for i in recipe["ingredients"]]
+    return node
+
+
+def to_int(text):
+    m = re.search(r"\d+", (text or "").replace(",", ""))
+    return int(m[0]) if m else None
+
+
+def raw_materials(node, totals=None):
+    """Leaf item -> total amount over the whole tree."""
+    totals = {} if totals is None else totals
+    if not node["children"]:
+        totals[node["item"]] = totals.get(node["item"], 0) + node["amount"]
+    for child in node["children"]:
+        raw_materials(child, totals)
+    return totals
+
+
+def as_text(node, prefix="", last=True, root=True):
+    """The tree as indented text, like `tree`."""
+    line = f"{node['item']} ×{node['amount']}"
+    if node["station"]:
+        line += f"   [{node['station'].split(' (')[0]}"
+        line += f"; or {node['alternatives']} other recipe{'s' if node['alternatives'] > 1 else ''}]" \
+            if node["alternatives"] else "]"
+    out = [line if root else f"{prefix}{'└─ ' if last else '├─ '}{line}"]
+    kids = node["children"]
+    for n, child in enumerate(kids):
+        out += as_text(child, "" if root else prefix + ("   " if last else "│  "), n == len(kids) - 1, False)
+    return out
+
+
+_ICONS = {}
+
+
+def icon_url(item):
+    """The wiki's sprite for an item: the image on its saved page whose file
+    is named after the item (.png, or .gif for animated ones such as Soul of
+    Fright), else File:<Name>.png. "Any …" groups have none."""
+    if item.startswith("Any "):
+        return None
+    if item not in _ICONS:
+        name = page_of(item)
+        found = None
+        saved = HTML_DIR / f"{name}.html.gz"
+        if saved.exists():
+            page = gzip.open(saved, "rt", encoding="utf-8", errors="replace").read()
+            names = f"{re.escape(name)}|{re.escape(quote(name, safe=''))}"  # raw or %-encoded (Light%27s)
+            m = re.search(rf'src="(/images/(?:{names})\.(?:png|gif))', page)
+            found = f"{WIKI}{m[1]}" if m else None
+        _ICONS[item] = found or f"{WIKI}/images/{quote(name)}.png"
+    return _ICONS[item]
+
+
+CSS = """
+body { font-family: system-ui, sans-serif; background: #1b1e2b; color: #e8e6e3; margin: .6rem; }
+h1 { font-size: 1.4rem; } a { color: #9ecbff; text-decoration: none; }
+.tree, .tree ul { display: flex; justify-content: center; padding: 1.2rem 0 0; margin: 0; position: relative; }
+.tree li { list-style: none; text-align: center; position: relative; padding: 1.2rem .35rem 0; }
+/* connectors: a line up from each item, joined across siblings */
+.tree li::before, .tree li::after { content: ""; position: absolute; top: 0; width: 50%; height: 1.2rem;
+  border-top: 2px solid #5c6370; }
+.tree li::before { right: 50%; } .tree li::after { left: 50%; border-left: 2px solid #5c6370; }
+.tree li:only-child::before, .tree li:only-child::after { display: none; }
+.tree li:only-child { padding-top: 0; }
+.tree li:first-child::before, .tree li:last-child::after { border: 0 none; }
+.tree li:last-child::before { border-right: 2px solid #5c6370; border-radius: 0 6px 0 0; }
+.tree li:first-child::after { border-radius: 6px 0 0 0; }
+.tree ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 1.2rem; border-left: 2px solid #5c6370; }
+.tree > li { padding-top: 0; } .tree > li::before, .tree > li::after { display: none; }
+.item { display: inline-block; background: #2a2f42; border: 1px solid #4b5263; border-radius: 6px;
+  padding: .4rem .6rem; min-width: 6rem; }
+.item img { image-rendering: pixelated; max-height: 40px; max-width: 48px; display: block; margin: 0 auto .2rem; }
+.name { font-weight: 600; font-size: .85rem; } .amount { color: #e5c07b; font-size: .8rem; }
+.station { color: #98c379; font-size: .7rem; margin-top: .15rem; }
+.alt { color: #abb2bf; font-size: .65rem; font-style: italic; }
+.raw { margin-top: 2rem; } .raw span { display: inline-block; margin: .2rem .5rem; }
+.raw img { image-rendering: pixelated; height: 20px; vertical-align: middle; margin-right: .2rem; }
+.credit { margin-top: 2rem; font-size: .75rem; color: #7f848e; }
+/* pan / zoom viewport: the tree keeps its natural width (nothing clipped), the viewport scrolls */
+.toolbar { display: flex; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+.toolbar button { background: #2a2f42; color: #e8e6e3; border: 1px solid #4b5263; border-radius: 6px;
+  font-size: 1rem; min-width: 2.4rem; padding: .25rem .6rem; cursor: pointer; }
+.toolbar .hint { color: #7f848e; font-size: .75rem; }
+#viewport { height: 640px; overflow: hidden; border: 1px solid #3b4048; border-radius: 8px; cursor: grab;
+  touch-action: none; user-select: none; background: #161924; position: relative; }
+#viewport.dragging { cursor: grabbing; }
+#canvas { width: max-content; padding: 1rem; position: absolute; left: 0; top: 0;
+  transform-origin: 0 0; will-change: transform; }
+.item { cursor: pointer; position: relative; }
+.item.have { opacity: .45; } .item.sel { outline: 2px solid #e5c07b; }
+.toggle { display: block; margin: .25rem auto 0; background: #3b4252; color: #e8e6e3; border: 0;
+  border-radius: 4px; font-size: .7rem; padding: .05rem .5rem; cursor: pointer; }
+#panel { margin-top: .6rem; background: #23283a; border: 1px solid #4b5263; border-radius: 8px; padding: .6rem .8rem; }
+#panel .phead { display: flex; align-items: center; gap: .4rem; margin-bottom: .4rem; }
+#panel .phead img { image-rendering: pixelated; max-height: 32px; }
+#panel .close { margin-left: auto; background: none; border: 0; color: #abb2bf; font-size: 1rem; cursor: pointer; }
+#panel .recipe { margin: .3rem 0; font-size: .85rem; } #panel .recipe.chosen { color: #fff; }
+#panel .pick { background: none; border: 0; color: #e5c07b; font-size: 1rem; cursor: pointer; margin-right: .3rem; }
+#panel .have-toggle { display: block; margin: .3rem 0 .5rem; font-weight: 600; }
+.muted { color: #7f848e; font-size: .8rem; }
+"""
+
+# The page draws the tree itself from embedded data (graph(): every recipe
+# reachable from the item, alternatives included), so it can react without a
+# reload: collapse a branch, tap an item for its details, mark it "I have
+# this" (its branch stops, the raw materials update; kept in localStorage),
+# switch an item's recipe among its alternatives. Pan and zoom use pointer
+# events, so one finger / the mouse drags and two fingers pinch the same way
+# on a phone and a PC (inside an iframe the browser's own pinch-zoom doesn't
+# reach the page); CSS zoom keeps scrolling exact; a drag isn't a tap.
+# Names are only ever inserted as text (textContent), never as HTML.
+SCRIPT = """
+const D = JSON.parse(document.getElementById('data').textContent);
+const KEY = 'terraria-rag-have';
+let have = new Set(); try { have = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) {}
+const choice = {}, collapsed = new Set();
+let selected = null;
+const vp = document.getElementById('viewport'), cv = document.getElementById('canvas');
+const pct = document.getElementById('pct'), panel = document.getElementById('panel');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text != null) e.textContent = text; return e; };
+const station = s => (s || '').split(' (')[0];
+const recipeOf = item => { const it = D.items[item]; return it && it.recipes.length ? it.recipes[choice[item] || 0] : null; };
+
+function grow(item, amount, path, depth) {
+  const key = path.concat(item).join('\\u203a');
+  const r = depth > 0 && !path.includes(item) && !have.has(item) ? recipeOf(item) : null;
+  const n = {item, amount, recipe: r, key, children: []};
+  if (r) {
+    const batches = Math.ceil(amount / r.made);
+    n.children = r.ingredients.map(([i, a]) => grow(i, a * batches, path.concat(item), depth - 1));
+  }
+  return n;
+}
+function totals(n, acc) {
+  if (have.has(n.item)) return acc;
+  if (!n.children.length) acc[n.item] = (acc[n.item] || 0) + n.amount;
+  n.children.forEach(c => totals(c, acc)); return acc;
+}
+function icon(item) { const u = D.items[item] && D.items[item].icon; if (!u) return null;
+  const i = el('img'); i.src = u; i.alt = ''; i.loading = 'lazy'; i.onerror = () => i.remove(); return i; }
+
+function drawNode(n) {
+  const li = el('li'), box = el('div', 'item');
+  if (have.has(n.item)) box.classList.add('have');
+  if (selected && selected.key === n.key) box.classList.add('sel');
+  const ic = icon(n.item); if (ic) box.append(ic);
+  box.append(el('div', 'name', n.item), el('div', 'amount', '\\u00d7' + n.amount));
+  if (n.recipe) box.append(el('div', 'station', station(n.recipe.station)));
+  const alts = (D.items[n.item] || {recipes: []}).recipes.length;
+  if (alts > 1 && !have.has(n.item)) box.append(el('div', 'alt', 'recipe ' + ((choice[n.item] || 0) + 1) + ' of ' + alts));
+  if (have.has(n.item)) box.append(el('div', 'alt', '\\u2713 have'));
+  if (n.children.length) {
+    const t = el('button', 'toggle', collapsed.has(n.key) ? '\\u25b8 ' + n.children.length : '\\u25be');
+    t.title = collapsed.has(n.key) ? 'show ingredients' : 'hide ingredients';
+    t.dataset.toggle = n.key;
+    box.append(t);
+  }
+  box.dataset.key = n.key; nodes.set(n.key, n);
+  li.append(box);
+  if (n.children.length && !collapsed.has(n.key)) { const ul = el('ul'); n.children.forEach(c => ul.append(drawNode(c))); li.append(ul); }
+  return li;
+}
+
+function drawPanel() {
+  panel.replaceChildren();
+  if (!selected) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const item = selected.item, it = D.items[item] || {recipes: [], url: ''};
+  const head = el('div', 'phead'); const ic = icon(item); if (ic) head.append(ic);
+  head.append(el('b', null, item), el('span', 'amount', ' \\u00d7' + selected.amount));
+  const close = el('button', 'close', '\\u2715'); close.onclick = () => { selected = null; draw(); }; head.append(close);
+  panel.append(head);
+  const hv = el('label', 'have-toggle'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = have.has(item);
+  cb.onchange = () => { cb.checked ? have.add(item) : have.delete(item);
+    try { localStorage.setItem(KEY, JSON.stringify([...have])); } catch (e) {} draw(); };
+  hv.append(cb, document.createTextNode(' I have this'));
+  panel.append(hv);
+  if (!it.recipes.length) panel.append(el('div', 'muted', 'Not crafted: found, dropped or bought.'));
+  it.recipes.forEach((r, i) => {
+    const row = el('div', 'recipe' + ((choice[item] || 0) === i ? ' chosen' : ''));
+    if (it.recipes.length > 1) { const b = el('button', 'pick', (choice[item] || 0) === i ? '\\u25cf' : '\\u25cb');
+      b.title = 'use this recipe'; b.onclick = () => { choice[item] = i; draw(); }; row.append(b); }
+    row.append(el('span', null, (r.made > 1 ? r.made + ' from: ' : '') + r.ingredients.map(([n, a]) => n + ' \\u00d7' + a).join(', ')));
+    row.append(el('span', 'station', '  @ ' + station(r.station)));
+    panel.append(row);
+  });
+  const a = el('a', null, 'Open on the wiki \\u2197'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener';
+  panel.append(a);
+}
+
+const nodes = new Map();  // key -> node, for taps
+function draw() {
+  nodes.clear();
+  const root = grow(D.root, D.amount, [], D.depth);
+  const ul = el('ul', 'tree'); ul.append(drawNode(root));
+  cv.replaceChildren(ul);
+  const list = document.getElementById('rawlist'); list.replaceChildren();
+  Object.entries(totals(root, {})).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).forEach(([k, v]) => {
+    const s = el('span'); const ic = icon(k); if (ic) s.append(ic);
+    s.append(document.createTextNode(k + ' '), el('span', 'amount', '\\u00d7' + v)); list.append(s); });
+  if (!list.children.length) list.append(el('span', 'muted', 'Nothing left to gather.'));
+  drawPanel();
+}
+document.getElementById('reset').onclick = () => { have.clear(); try { localStorage.removeItem(KEY); } catch (e) {}
+  collapsed.clear(); for (const k in choice) delete choice[k]; selected = null; draw(); };
+
+let z = 1, tx = 0, ty = 0, moved = false, start = null;
+const pts = new Map();
+// The canvas is moved and scaled with a transform (no scrolling, no CSS zoom):
+// the same on every browser. A point (cx, cy) in the viewport stays put while zooming.
+function apply() { cv.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`; pct.textContent = Math.round(z * 100) + '%'; }
+function setZoom(nz, cx, cy) {
+  nz = Math.min(3, Math.max(0.05, nz));
+  cx = cx ?? vp.clientWidth / 2; cy = cy ?? vp.clientHeight / 2;
+  tx = cx - (cx - tx) * nz / z; ty = cy - (cy - ty) * nz / z; z = nz; apply();
+}
+function fit() {
+  z = Math.min(1, vp.clientWidth / cv.offsetWidth, vp.clientHeight / cv.offsetHeight);
+  tx = (vp.clientWidth - cv.offsetWidth * z) / 2; ty = 0; apply();
+}
+function firstView() {   // a phone can't show a big tree whole and readable: start readable, top centred
+  fit();
+  if (z < 0.5) { z = 0.6; tx = (vp.clientWidth - cv.offsetWidth * z) / 2; ty = 0; apply(); }
+}
+document.getElementById('zi').onclick = () => setZoom(z * 1.25);
+document.getElementById('zo').onclick = () => setZoom(z / 1.25);
+document.getElementById('fit').onclick = fit;
+vp.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;                 // plain wheel scrolls; Ctrl+wheel zooms
+  e.preventDefault();
+  const r = vp.getBoundingClientRect();
+  setZoom(z * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top);
+}, {passive: false});
+vp.addEventListener('pointerdown', e => {
+  pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (pts.size === 1) { moved = false; start = {x: e.clientX, y: e.clientY}; }
+  else moved = true;                       // a second finger: a pinch, never a tap
+});
+vp.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  const prev = pts.get(e.pointerId), cur = {x: e.clientX, y: e.clientY};
+  if (!moved && Math.hypot(cur.x - start.x, cur.y - start.y) > 8) {
+    moved = true;                          // a drag starts: from now on this pointer is ours
+    try { vp.setPointerCapture(e.pointerId); } catch (err) {}
+    vp.classList.add('dragging');
+  }
+  if (pts.size === 2) {                    // pinch
+    const [a, b] = [...pts.values()];
+    const other = a === prev ? b : a;
+    const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(cur.x - other.x, cur.y - other.y);
+    const r = vp.getBoundingClientRect();
+    if (d0 > 0) setZoom(z * d1 / d0, (cur.x + other.x) / 2 - r.left, (cur.y + other.y) / 2 - r.top);
+  } else if (moved) {                      // drag
+    tx += cur.x - prev.x; ty += cur.y - prev.y; apply();
+  }
+  pts.set(e.pointerId, cur);
+});
+function tap(x, y) {                       // what is under the finger: a toggle, an item, or nothing
+  const t = document.elementFromPoint(x, y); if (!t) return;
+  const tog = t.closest('[data-toggle]');
+  if (tog) { const k = tog.dataset.toggle; collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k); draw(); return; }
+  const box = t.closest('.item[data-key]');
+  if (box) { const n = nodes.get(box.dataset.key); selected = {item: n.item, amount: n.amount, key: n.key}; draw();
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
+}
+vp.addEventListener('pointerup', e => {
+  const single = pts.size === 1;
+  pts.delete(e.pointerId);
+  if (single && !moved) tap(e.clientX, e.clientY);
+  if (!pts.size) vp.classList.remove('dragging');
+});
+vp.addEventListener('pointercancel', e => { pts.delete(e.pointerId); if (!pts.size) vp.classList.remove('dragging'); });
+draw();
+window.addEventListener('load', firstView);
+"""
+
+
+def graph(item, recipes, depth=MAX_DEPTH):
+    """Every item reachable from `item` through crafting recipes, alternatives
+    included, down to `depth` levels: {name: {"icon", "url", "recipes":
+    [{"station", "made", "ingredients": [[name, amount], ...]}]}}. The page
+    builds the tree from this, whichever recipes the user picks."""
+    items, frontier = {}, [(item, 0)]
+    while frontier:
+        name, level = frontier.pop()
+        if name in items:
+            continue
+        options = crafting_recipes(name, recipes) if level < depth else []
+        items[name] = {"icon": icon_url(name), "url": f"{WIKI}/wiki/{quote(page_of(name))}",
+                       "recipes": [{"station": r["station"], "made": to_int(r["amount"]) or 1,
+                                    "ingredients": [[i["item"], to_int(i["amount"]) or 1] for i in r["ingredients"]]}
+                                   for r in options]}
+        frontier += [(i["item"], level + 1) for r in options for i in r["ingredients"]]
+    return items
+
+
+def as_html(item, recipes, amount=1, depth=MAX_DEPTH):
+    """A standalone page: the tree drawn top-down like the wiki's crafting
+    trees, interactive (see SCRIPT), with the raw materials still needed."""
+    data = {"root": item, "amount": amount, "depth": depth, "items": graph(item, recipes, depth)}
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")  # can't end the <script> early
+    title = html.escape(item)
+    return (f"<!doctype html><html><head><meta charset='utf-8'><title>{title} crafting tree</title>"
+            f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<style>{CSS}</style></head><body><h1>{title}: crafting tree</h1>"
+            f"<div class='toolbar'><button id='zo' title='zoom out'>−</button><button id='fit'>Fit</button>"
+            f"<button id='zi' title='zoom in'>+</button><span id='pct'></span>"
+            f"<button id='reset' title='forget what you have, open all branches, first recipes'>Reset</button>"
+            f"<span class='hint'>drag to move · pinch / Ctrl+wheel to zoom · tap an item for details</span></div>"
+            f"<div id='viewport'><div id='canvas'></div></div>"
+            f"<div id='panel' hidden></div>"
+            f"<div class='raw'><h2>Raw materials still needed</h2><div id='rawlist'></div></div>"
+            f"<div class='credit'>Recipes and sprites: Terraria Wiki (terraria.wiki.gg), CC BY-NC-SA 4.0; "
+            f"game art © Re-Logic.</div>"
+            f"<script type='application/json' id='data'>{blob}</script>"
+            f"<script>{SCRIPT}</script></body></html>")
+
+
+
+
+def item_id_names(texts):
+    """Every item name in the wiki's "Item IDs" page (its chunks' texts):
+    rows "463 | Chest Statue | ChestStatue"; a note in brackets is dropped."""
+    return {re.sub(r"\s*\(.*\)$", "", m[1]) for t in texts
+            for m in re.finditer(r"^\d+ \| ([^|\n]+?) \|", t, re.M)}
+
+
+class ItemFinder:
+    """Finds the items with a crafting tree that a text names.
+
+    A name only counts as a whole word (plural allowed: "Iron Bars"), and a
+    longer known name wins over one inside it: "Iron Bar" over "Bar", and
+    "Honeyed Goggles" over "Goggles" even though Honeyed Goggles has no
+    recipe. Known names = every recipe's result and ingredients plus
+    `other_names` (the API gives the index's page titles and the Item IDs
+    page's names: "Chest Statue", "Meowmere Minecart")."""
+
+    def __init__(self, recipes, other_names=()):
+        self.items = {k for k in recipes if crafting_recipes(k, recipes)}
+        known = set(self.items) | set(other_names)
+        known |= {i["item"] for rs in recipes.values() for r in rs for i in r["ingredients"]}
+        known = sorted((n for n in known if n), key=len, reverse=True)
+        body = r"(?<![\w'-])(" + "|".join(map(re.escape, known)) + r")(?:e?s)?(?![\w'-])" if known else r"(?!)"
+        self._exact, self._folded = re.compile(body), re.compile(body, re.I)
+        self._lower = {n.lower(): n for n in self.items}
+
+    def mentions(self, text, ignore_case=False):
+        """(start, end, item) for each item with a tree that `text` names.
+        Case-sensitive by default: answers write item names capitalised, so
+        "a chest of drawers" doesn't name the Chest; questions are typed in
+        any case (ignore_case=True)."""
+        out = []
+        for m in (self._folded if ignore_case else self._exact).finditer(text):
+            name = self._lower.get(m[1].lower()) if ignore_case else m[1]
+            if name in self.items:
+                out.append((m.start(), m.end(), name))
+        return out
+
+    def named(self, text, ignore_case=False):
+        """The items with a tree that `text` names, in order of first mention."""
+        return list(dict.fromkeys(name for _, _, name in self.mentions(text, ignore_case)))
+
+
+def find_item(name, recipes):
+    """The item as the wiki names it (case-insensitive match)."""
+    if name in recipes:
+        return name
+    lower = {k.lower(): k for k in recipes}
+    return lower.get(name.lower(), name)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("item", help='an item name as on the wiki, e.g. "Zenith"')
+    ap.add_argument("--depth", type=int, default=MAX_DEPTH, help=f"levels to expand (default {MAX_DEPTH})")
+    ap.add_argument("--amount", type=int, default=1, help="how many to make (default 1)")
+    ap.add_argument("--out", type=Path, help="HTML file to write (default trees/<item>.html)")
+    ap.add_argument("--no-html", action="store_true", help="print the text tree only")
+    args = ap.parse_args()
+
+    recipes = load_recipes()
+    item = find_item(args.item, recipes)
+    if not crafting_recipes(item, recipes):
+        raise SystemExit(f"no crafting recipe for {item!r} in {FACTS.name}")
+    tree = build(item, recipes, args.amount, args.depth)
+    print("\n".join(as_text(tree)))
+    print("\nraw materials: " + ", ".join(f"{k} ×{v}" for k, v in
+                                          sorted(raw_materials(tree).items(), key=lambda kv: (-kv[1], kv[0]))))
+    if not args.no_html:
+        out = args.out or OUT_DIR / f"{page_of(item).replace('/', '_')}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(as_html(item, recipes, args.amount, args.depth), encoding="utf-8")
+        print(f"\nwrote {out}")
+
+
+if __name__ == "__main__":
+    main()

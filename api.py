@@ -7,13 +7,16 @@
 Endpoints:
 - POST /v1/ask        answer, status, support signals (signals.py), numbered
                       sources with a "cited" flag; closest pages when the
-                      answer is "not found"; mode = hybrid / vector / bm25;
+                      answer is "not found"; the items it names that have a
+                      crafting tree; mode = hybrid / vector / bm25;
                       agent mode by default ("agent": false = one search)
 - POST /v1/ask/stream the same answer as Server-Sent Events, as it is written:
                       "search" (each agent search), "sources", "reasoning"
                       and "answer" (text as it comes), then "done" with the
                       /v1/ask JSON, or "error" with status and detail
 - POST /v1/search     the sources only, no model (compare search modes)
+- GET  /v1/tree/{item} an item's crafting tree down to raw materials (JSON,
+                      or ?format=html for the drawn page; trees.py)
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
 - GET  /v1/health     index build and whether the model server answers
@@ -29,6 +32,7 @@ client that disconnects doesn't stop its answer.
 import json
 import os
 import queue
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -36,12 +40,13 @@ from typing import Literal
 
 import openai
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from llm import LLM_URL, explain, generate, make_client, pick_model
 from pipeline import build_messages, prepare
 from signals import answer_signals, closest_pages
+from trees import MAX_DEPTH, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_recipes, raw_materials
 
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
 # Answers written at once (RAG_API_MAX_PARALLEL, default 1: one local GPU) and
@@ -96,6 +101,12 @@ class Page(BaseModel):
     url: str
 
 
+class ItemMention(BaseModel):
+    item: str
+    start: int = Field(description="answer[start:end] names the item (may be a plural)")
+    end: int
+
+
 class AskResponse(BaseModel):
     question: str
     answer: str
@@ -109,7 +120,17 @@ class AskResponse(BaseModel):
     seconds: float
     budget_forced: bool
     cut_off: bool
+    items: list[ItemMention] = Field([], description="the first mention of each item with a crafting tree "
+                                                     "(GET /v1/tree/{item}) in the answer")
+    crafting_trees: list[str] = Field([], description="the items whose tree answers the question: the recipe "
+                                                      "looked up, or an item a crafting question names")
     license: str = LICENSE
+
+
+class TreeResponse(BaseModel):
+    item: str
+    tree: dict = Field(description='{"item", "amount", "station", "alternatives", "children"} down to raw materials')
+    raw_materials: dict[str, int]
 
 
 state = {}
@@ -123,7 +144,42 @@ def load():
         state["searcher"] = Searcher()
         state["book"] = open_factbook(True)
         state["client"] = make_client()
+        try:
+            state["recipes"] = load_recipes()
+        except FileNotFoundError:  # an index without facts.json: no crafting trees
+            state["recipes"] = None
     return state
+
+
+# A question about making an item: its crafting tree answers it.
+CRAFTING_QUESTION = re.compile(r"\b(craft\w*|make|made|making|recipes?|ingredients?|build|obtain|"
+                               r"how (?:do|can|to) (?:i |you )?get)\b", re.I)
+
+
+def item_finder(s):
+    """The ItemFinder for answers (None without recipe data), made on first use."""
+    if "finder" not in s:
+        if s.get("recipes"):
+            ids = s["searcher"].collection.get(where={"title": "Item IDs"}, include=["documents"])["documents"]
+            s["finder"] = ItemFinder(s["recipes"], [p["title"] for p in page_list(s)] + sorted(item_id_names(ids)))
+        else:
+            s["finder"] = None
+    return s["finder"]
+
+
+def tree_links(question, results, answer_text, finder):
+    """(items, crafting_trees) of an answer (see AskResponse)."""
+    if finder is None:
+        return [], []
+    first = {}
+    for s, e, item in finder.mentions(answer_text):
+        first.setdefault(item, ItemMention(item=item, start=s, end=e))
+    items = list(first.values())  # dicts keep insertion order: by first mention
+    named = [m.item for m in items]
+    focus = [r["id"].split(":", 2)[2] for r in results if r["id"].startswith("facts:recipe:")]
+    if CRAFTING_QUESTION.search(question):
+        focus += [i for i in finder.named(question, ignore_case=True) if i in named]
+    return items, [i for i in dict.fromkeys(focus) if i in finder.items]
 
 
 @asynccontextmanager
@@ -185,7 +241,8 @@ def answer(req, emit=lambda event, data: None):
         sources=[_source(n, r, n in sig["cited"]) for n, r in enumerate(results, 1)],
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
         lookup=lookup, searches=searches[1:], model=model, seconds=round(time.time() - started, 1),
-        budget_forced=out["budget_forced"], cut_off=out["cut_off"])
+        budget_forced=out["budget_forced"], cut_off=out["cut_off"],
+        **dict(zip(("items", "crafting_trees"), tree_links(req.question, results, out["answer"], item_finder(s)))))
 
 
 @app.post("/v1/ask", response_model=AskResponse)
@@ -230,10 +287,25 @@ def search(req: SearchRequest):
                           sources=[_source(n, r) for n, r in enumerate(results, 1)])
 
 
-@app.get("/v1/documents")
-def documents(q: str | None = Query(None, description="filter: text the page title contains"),
-              limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
-    s = load()
+@app.get("/v1/tree/{item:path}", response_model=TreeResponse)
+def tree(item: str, amount: int = Query(1, ge=1, le=9999), depth: int = Query(MAX_DEPTH, ge=1, le=MAX_DEPTH),
+         format: Literal["json", "html"] = "json"):
+    """An item's crafting tree from the wiki's recipe tables (trees.py), down to
+    raw materials; format=html is the same page as the dashboard's tree tab."""
+    recipes = load().get("recipes")
+    if not recipes:
+        raise HTTPException(404, "no recipe data in this index (facts.json)")
+    name = find_item(item, recipes)
+    if not crafting_recipes(name, recipes):
+        raise HTTPException(404, f"no crafting recipe for {item!r}")
+    if format == "html":
+        return HTMLResponse(as_html(name, recipes, amount, depth))
+    node = build(name, recipes, amount, depth)
+    return TreeResponse(item=name, tree=node, raw_materials=raw_materials(node))
+
+
+def page_list(s):
+    """The indexed pages ({"title", "url", "chunks"}, by title), read once."""
     if "pages" not in s:
         got = s["searcher"].collection.get(include=["metadatas"])
         pages = {}
@@ -241,7 +313,13 @@ def documents(q: str | None = Query(None, description="filter: text the page tit
             p = pages.setdefault(m["title"], {"title": m["title"], "url": m["url"], "chunks": 0})
             p["chunks"] += 1
         s["pages"] = sorted(pages.values(), key=lambda p: p["title"].lower())
-    found = [p for p in s["pages"] if not q or q.lower() in p["title"].lower()]
+    return s["pages"]
+
+
+@app.get("/v1/documents")
+def documents(q: str | None = Query(None, description="filter: text the page title contains"),
+              limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+    found = [p for p in page_list(load()) if not q or q.lower() in p["title"].lower()]
     return {"total": len(found), "offset": offset, "pages": found[offset:offset + limit]}
 
 

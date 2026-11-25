@@ -16,6 +16,7 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-smal
 COPY *.py ./
 COPY samples/ samples/
 COPY scripts/ scripts/
+COPY assets/ assets/
 
 EXPOSE 8000 8501
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]

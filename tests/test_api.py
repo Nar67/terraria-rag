@@ -19,9 +19,11 @@ RESULTS = [
 @pytest.fixture
 def client(monkeypatch):
     collection = SimpleNamespace(
-        get=lambda include: {"metadatas": [{"title": "King Slime", "url": "https://w/King_Slime"},
-                                           {"title": "King Slime", "url": "https://w/King_Slime"},
-                                           {"title": "Slime", "url": "https://w/Slime"}]},
+        get=lambda include, where=None: (
+            {"documents": ["Item IDs > ID list\n1 | Zenith Statue | ZS\n"]} if where else
+            {"metadatas": [{"title": "King Slime", "url": "https://w/King_Slime"},
+                           {"title": "King Slime", "url": "https://w/King_Slime"},
+                           {"title": "Slime", "url": "https://w/Slime"}]}),
         metadata={"build": "b1", "model": "bge"}, count=lambda: 3)
     models = SimpleNamespace(list=lambda: SimpleNamespace(data=[SimpleNamespace(id="m")]))
     monkeypatch.setattr(api, "state", {"searcher": SimpleNamespace(collection=collection), "book": None,
@@ -160,3 +162,37 @@ def test_ask_stream_reports_errors_as_events(client, monkeypatch):
     monkeypatch.setattr(api, "prepare", lambda q, searcher, book, **kw: ([], False))
     events = sse_events(client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"}))
     assert events == [("error", {"status": 404, "detail": "no matching wiki excerpts found"})]
+
+
+def recipe(result, ingredients):
+    return {"result": result, "amount": "1", "station": "Anvil", "versions": None, "page": result.replace(" ", "_"),
+            "ingredients": [{"item": i, "amount": str(n)} for i, n in ingredients]}
+
+
+RECIPES = {"Zenith": [recipe("Zenith", [("Terra Blade", 1), ("Meowmere", 1)])],
+           "Terra Blade": [recipe("Terra Blade", [("Broken Hero Sword", 1)])]}
+
+
+def test_ask_names_the_items_with_a_crafting_tree(client, monkeypatch):
+    api.state["recipes"] = RECIPES
+    api.state.pop("finder", None)
+    answer_with(monkeypatch, "The Zenith needs a Terra Blade and a Meowmere [2], not a Zenith Statue; Zenith.")
+    body = client.post("/v1/ask", json={"question": "how do i craft the zenith?"}).json()
+    assert body["items"] == [{"item": "Zenith", "start": 4, "end": 10},       # Meowmere: no recipe
+                             {"item": "Terra Blade", "start": 19, "end": 30}]
+    assert body["crafting_trees"] == ["Zenith"]
+    body = client.post("/v1/ask", json={"question": "Is the zenith worth it?"}).json()
+    assert body["crafting_trees"] == []                    # not a crafting question
+    api.state.update(recipes=None, finder=None)
+    assert client.post("/v1/ask", json={"question": "how do i craft the zenith?"}).json()["items"] == []
+
+
+def test_tree_endpoint(client):
+    api.state["recipes"] = RECIPES
+    api.state.pop("finder", None)
+    body = client.get("/v1/tree/zenith", params={"amount": 2}).json()
+    assert body["item"] == "Zenith" and body["raw_materials"] == {"Broken Hero Sword": 2, "Meowmere": 2}
+    assert body["tree"]["children"][0]["item"] == "Terra Blade"
+    page = client.get("/v1/tree/Zenith", params={"format": "html"})
+    assert page.headers["content-type"].startswith("text/html") and "Zenith" in page.text
+    assert client.get("/v1/tree/Meowmere").status_code == 404
