@@ -4,15 +4,15 @@
 
 ## Summary
 
-A RAG system that answers Terraria questions from the Terraria Wiki with a local 9B model, and a measurement setup that tells me which changes actually help. On a 141-question golden set it finds the right wiki page 98% of the time, 79% of answers are judged fully faithful to their sources, 94% answer the question fully, and at least ~89% of citations are supported by the source they point to.
+A RAG system that answers Terraria questions from the Terraria Wiki with a local 9B model, and a measurement setup that tells me which changes actually help. On a 141-question golden set it finds the right wiki page 98% of the time, 79% of answers are judged fully faithful to their sources, 94% answer the question fully, and at least ~88% of citations are supported by the source they point to.
 
-| Measure (baseline `defaults-v3`, agent mode) | Value |
+| Measure (baseline `defaults-v4`, agent mode) | Value |
 | --- | --- |
 | Questions in the golden set | 141 (9 out of scope) |
 | Right wiki page in the top 8 | 98% |
 | Expected facts present in the answer | 96% |
 | Judged faithful / fully answered | 79% / 94% |
-| Citations supported by their cited source | ≥ ~89% |
+| Citations supported by their cited source | ≥ ~88% |
 | Out-of-scope questions refused | 9 of 9 |
 | Full eval run (141 questions) | 83 min in agent mode (61 min one-shot) |
 
@@ -71,7 +71,9 @@ All three find the right page; the difference is whether the chunk that carries 
 | Agent, unfiltered | 79% | 91% | 81 min |
 | Agent + filter (default) | 79% | 94% | 83 min |
 
-Unfiltered, the agent searched too much on ordinary questions (up to 11 searches for one recipe) and the extra related-but-useless excerpts made answers worse. The filter removed those losses without losing the multi-hop gain (50% → 79%, p 0.02). A prompt that told the planner to search less, a search cap and a "is this enough?" check all cut the multi-hop gain or never let the agent search; the 9B model judged almost every context "sufficient".
+Unfiltered, the agent searched too much on ordinary questions (up to 11 searches for one recipe) and the extra related-but-useless excerpts made answers worse. The filter removed those losses without losing the multi-hop gain (50% → 79%, p 0.02). A prompt that told the planner to search less, a tight search cap and a "is this enough?" check all cut the multi-hop gain or never let the agent search; the 9B model judged almost every context "sufficient". A loose cap of 10 tool calls stays, because it only stops runaways (one question made 22 recipe lookups).
+
+A harder group of 10 "unlock" questions ("I've beaten the Eater of Worlds, what can I do now?") needs the agent to follow what a boss opens up, such as Meteorites or a new NPC, to that thing's own page. One search brings the full evidence for 2 of them; the agent's answers contain every expected fact for 6 of 10. Prompt hints that told it to search what a boss unlocks fixed single questions but didn't generalise: the planner guesses what to look up (the next bosses' drops) instead of following the unlock.
 
 A cross-encoder reranker was tested and rejected; see Negative results.
 
@@ -88,11 +90,11 @@ The answer prompt allows only the numbered sources, asks for a [n] citation afte
 
 Every change was measured with a paired comparison against a baseline on the same questions, and the LLM judge is treated as a coarse signal because I measured how much it can be trusted.
 
-- **Golden set:** 141 hand-written questions across 26 categories (lookups, progression, multi-page, misspellings, 9 out of scope), each with expected facts, evidence strings and known-mistake checks.
+- **Golden set:** 141 hand-written questions across 26 categories (lookups, progression, multi-page, misspellings, 9 out of scope), each with expected facts, evidence strings and known-mistake checks. A separate set of 34 multi-hop questions (24 plus 10 "unlock" ones) tests answers that need a page the question doesn't name, each fact checked on the wiki.
 - **Paired statistics:** `compare.py` reports better/worse counts per question, McNemar's exact test for pass/fail and bootstrap intervals for graded metrics. Most single changes were not significant on their own, which kept me from over-reading small gains.
 - **Run-to-run noise:** a second seed of the unchanged setup flips the judge's faithfulness verdict on 42 of 141 questions (net +1 point) and moves "all expected facts" by −4 points (p 0.15). Answer-metric changes of a few points from a single run are within noise; retrieval metrics don't depend on the seed.
-- **Judge reliability:** against 62 hand labels, the 9B judge agrees with me on faithfulness at kappa ~0.3. Larger judges (Gemma 4 26B, Qwen3.6-27B) were no better. Its misses are comparison errors, such as quoting a passage that leaves out a condition.
-- **Citation accuracy:** a separate checker looks at each cited sentence against only the sources it cites, with the quote verified in code. Calibrated on 42 hand labels (kappa 0.43), it finds at least ~89% of citations supported. The checker's own false-alarm rate (~15%) is higher than the 11% it flags, so the true share may be close to 100%.
+- **Judge reliability:** against 62 hand labels, the 9B judge agrees with me on faithfulness at kappa ~0.3. Larger judges (Gemma 4 26B, Qwen3.6-27B) were no better. Its misses are comparison errors, such as quoting a passage that leaves out a condition. Splitting it into two passes (list the claims from the answer alone, then check each one by itself) made it stricter, not better: it caught every unfaithful answer but failed 25 of 32 faithful ones (kappa 0.28 → 0.19 on the 56 labels still judgeable).
+- **Citation accuracy:** a separate checker looks at each cited sentence against only the sources it cites, with the quote verified in code. Calibrated on 42 hand labels (kappa 0.43), it finds at least ~88% of citations supported in agent mode (89% one-shot). The checker's own false-alarm rate (~15%) is higher than the 12% it flags, so the true share may be close to 100%.
 - **A side finding:** 9 of 12 sentences behind claims the whole-answer judge flagged turned out to be supported by their own citations. The finer-grained check is more trustworthy, even with the same model.
 
 ## Speed
@@ -136,6 +138,6 @@ The project follows Project 6 of the BASWE guide, with deliberate changes where 
 
 The system is reliable on single-page questions; multi-step questions and the evaluation's own precision are the main gaps.
 
-- **Multi-step questions:** agent mode answers most questions that need a second page, but still misses some: for "What should I do after beating Skeletron?" it searches Skeletron's progression, not the Dungeon's loot. It also costs about a third more time per run.
-- **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge (extract claims, then verify each against its excerpt section) is the next method to try.
+- **Multi-step questions:** agent mode answers most questions that need a second page, but not "unlock" questions, where the next page is what a boss opens: for "What should I do after beating Skeletron?" it searches Skeletron's progression, not the Dungeon's loot, on every seed. It also costs about a third more time per run. A planner that reasons before searching is the next thing to try.
+- **Judge precision:** kappa ~0.3 means small quality differences can't be called. A two-pass judge didn't help (above); more hand labels, or a stronger judge than the local 9B, are what's left.
 - **Service gaps:** the API has no ingest endpoint or streaming yet; CI is not set up.

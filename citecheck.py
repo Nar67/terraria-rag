@@ -142,6 +142,13 @@ def calibrate():
     print(json.dumps(result, indent=1))
 
 
+def progress_line(progress, qid, status, sentence):
+    """eval.py's "[ n/N pct ~eta] ok|BAD <id>" line (the Eval runs view reads
+    only that), then the verdict and the sentence."""
+    mark = "ok " if status in ("supported", "about the sources") else "BAD"
+    return f"{progress.step()} {mark} {qid:<26} {status:<17} {sentence[:60]}"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", type=Path, nargs="?", help="a results file saved by eval.py --answers --save")
@@ -171,9 +178,10 @@ def main():
     out, sources = [], {}
     with partial.open("a", encoding="utf-8") as log_file:
         for r, sentence, cites in todo:
-            if (r["id"], sentence) in done:
-                out.append(done[(r["id"], sentence)])
-                progress.step()
+            if (r["id"], sentence) in done:  # resumed: printed too, so a log viewer sees the whole run
+                v = done[(r["id"], sentence)]
+                out.append(v)
+                print(progress_line(progress, r["id"], v["status"], sentence), flush=True)
                 continue
             if r["id"] not in sources:
                 sources = {r["id"]: load_sources(col, r["retrieved"])}
@@ -182,7 +190,7 @@ def main():
             out.append(o)
             log_file.write(json.dumps(o, ensure_ascii=False) + "\n")
             log_file.flush()
-            print(f"{progress.step()} {v['status']:<11} {r['id']:<26} {sentence[:70]}", flush=True)
+            print(progress_line(progress, r["id"], v["status"], sentence), flush=True)
     counted = [o for o in out if o["status"] in ("supported", "unsupported")]
     observed = sum(o["status"] == "supported" for o in counted) / len(counted)
     summary = {"run": args.run.name, "model": model, "answers": len(rows), "cited_sentences": len(out),
