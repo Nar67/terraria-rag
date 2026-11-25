@@ -84,6 +84,28 @@ def test_parse_recipes_with_rowspan_and_version_note():
     assert recipes[1]["ingredients"] == [{"item": "Lens", "amount": "6"}]  # second row inherits result + station
 
 
+def test_item_names_without_a_link():
+    """Cells as on the wiki's list pages (Bathtubs, Dungeon_Bricks, Buckets):
+    the item's name only as a span title, next to a version mark, an amount,
+    a version note that links elsewhere, or an "Internal Item ID" link."""
+    from facts import link_name
+    from bs4 import BeautifulSoup
+    cells = [
+        '<td class="result"><span class="i"><img alt="Aetherium Bathtub"/><span><span title="Aetherium Bathtub">'
+        'Aetherium Bathtub</span><span class="eico s" title="Desktop, Console and Mobile versions"><span>'
+        '(Desktop, Console and Mobile versions)</span></span><span class="id">Internal <a title="Item IDs">Item ID'
+        '</a>: 5548</span></span></span></td>',
+        '<td class="result"><span class="i"><img alt="Blue Brick"/><span><span title="Blue Brick">Blue Brick</span>'
+        '</span></span><span class="am">5</span></td>',
+        '<td class="result"><div class="version-note"><a title="Desktop version"><img alt="Desktop version"/></a> '
+        'only:</div><span class="i"><img alt="Empty Bucket"/><span><span title="Empty Bucket">Empty Bucket</span>'
+        '</span></span></td>',
+        '<td class="result">Some Item<span class="am">3</span><span class="eico">(Mobile version)</span></td>',
+    ]
+    names = [link_name(BeautifulSoup(c, "lxml").td) for c in cells]
+    assert names == ["Aetherium Bathtub", "Blue Brick", "Empty Bucket", "Some Item"]
+
+
 def test_station_from_listing_page():
     table = """<table class="recipes"><tr><th>Result</th><th>Ingredients</th></tr>
       <tr><td class="result"><span class="i"><a title="Chair">Chair</a></span></td>

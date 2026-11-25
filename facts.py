@@ -31,6 +31,7 @@ import logging
 import re
 import sys
 from collections import Counter
+from pathlib import Path
 
 from bs4 import BeautifulSoup
 
@@ -87,14 +88,47 @@ def mode_values(cell):
     return values
 
 
+# Not the item: version marks ("(Desktop, Console and Mobile versions)"),
+# version notes ("Desktop version ... only:"), "Internal Item ID: 5548".
+NOTES = ["eico", "version-note", "id"]
+NOT_THE_ITEM = (".eico", ".version-note", ".id", ".am")  # ... and the amount
+
+
+def _outside_notes(tags):
+    return next((t for t in tags if not t.find_parent(class_=NOTES)
+                 and not set(t.get("class") or []) & set(NOTES)), None)
+
+
 def link_name(el):
     """The item an item cell names ("Solidifier"), else its text.
 
-    The item's own link sits in span.i; a version note ("only: Desktop
-    version") may link elsewhere first."""
-    a = el.select_one("span.i a[title]") or next(
-        (a for a in el.find_all("a", title=True) if not a.find_parent(class_="eico")), None)
-    return a["title"] if a else text(el)
+    The item sits in span.i: a link to its page, or, where it has no page of
+    its own or the page is this one, a span with its name as title (then the
+    old fallback, the cell's text, also took "5" from the amount and
+    "(Desktop, Console and Mobile versions)" from the version mark). A
+    version note ("Desktop version ... only:") and the "Internal Item ID"
+    line link elsewhere (DEVLOG §86)."""
+    for box in el.select("span.i"):
+        if box.find_parent(class_=NOTES):
+            continue
+        a = _outside_notes(box.select("a[title]"))
+        if a:
+            return a["title"]
+        named = _outside_notes(box.select("span[title]"))
+        if named:
+            return named["title"]
+        img = _outside_notes(box.select("img[alt]"))
+        if img and img["alt"]:
+            return img["alt"]
+    a = _outside_notes(el.find_all("a", title=True))
+    if a:
+        return a["title"]
+    if el.get("data-sort-value"):
+        return el["data-sort-value"]
+    el = BeautifulSoup(str(el), "lxml")  # a copy: drop the notes and the amount, keep the name
+    for note in el.select(", ".join(NOT_THE_ITEM)):
+        note.decompose()
+    return text(el)
 
 
 def parse_stats(box):
@@ -316,7 +350,8 @@ def _aftermath(md):
     return out[:MAX_AFTERMATH]
 
 
-def build():
+def build(out=None):
+    out = Path(out or FACTS)
     files = sorted(HTML_DIR.glob("*.html.gz"))
     if not files:
         sys.exit(f"no saved HTML in {HTML_DIR} (download.py --keep-html)")
@@ -356,11 +391,11 @@ def build():
     seen["pages with conditions"] = len(facts["conditions"])
     facts["bosses"] = parse_bosses()
     seen["bosses"] = len(facts["bosses"])
-    FACTS.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FACTS.with_suffix(".json.part")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".json.part")
     tmp.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(FACTS)
-    log.info(f"{len(facts['npcs'])} NPC infoboxes, {len(facts['recipes'])} recipes from {len(files)} pages -> {FACTS}")
+    tmp.replace(out)
+    log.info(f"{len(facts['npcs'])} NPC infoboxes, {len(facts['recipes'])} recipes from {len(files)} pages -> {out}")
     for key, value in seen.items():
         log.info(f"  {key}: {value}")
 
@@ -719,6 +754,7 @@ def _source(entry, kind, body, subject=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--page", help="print the facts of one saved page (file name without .html.gz)")
+    ap.add_argument("--out", type=Path, help=f"file to write (default {FACTS}; try a scratch file and diff first)")
     add_logging_args(ap)
     args = ap.parse_args()
     setup_logging(args)
@@ -726,7 +762,7 @@ def main():
         path = HTML_DIR / f"{args.page}.html.gz"
         print(json.dumps(parse_page(gzip.open(path, "rt", encoding="utf-8").read(), args.page), ensure_ascii=False, indent=1))
     else:
-        build()
+        build(args.out)
 
 
 if __name__ == "__main__":
