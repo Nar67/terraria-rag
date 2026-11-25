@@ -145,3 +145,18 @@ def test_default_cap_stops_a_runaway():
     """One turn asking for 15 lookups: only the first 10 run (§81)."""
     _, trace = research_nofilter("Q", FakeSearcher(), client([[f"T{i}" for i in range(15)], []]), "m", k=1)
     assert len(trace) == 1 + 10
+
+
+
+def test_planner_think_switches_reasoning_on_for_planning_turns():
+    seen = []
+
+    def create(**kwargs):
+        seen.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="DONE", tool_calls=None))])
+    c = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    research_nofilter("Q", FakeSearcher(), c, "m", k=8, planner_think=True)
+    assert seen[0]["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
+    assert seen[0]["max_tokens"] == agent.THINK_STEP_TOKENS
+    research_nofilter("Q", FakeSearcher(), c, "m", k=8)
+    assert "reasoning_effort" in seen[1]["extra_body"]  # off by default

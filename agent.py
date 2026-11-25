@@ -32,6 +32,7 @@ SEARCH_K = 2       # chunks per agent search (the first search keeps its own k):
                    # top 2 of a search by name are usually the page intro and main section
 MAX_CHUNKS = 20    # all collected chunks (~9k tokens), so the answer prompt stays a sane size
 STEP_TOKENS = 1024  # per planning turn; no reasoning, a tool call is short
+THINK_STEP_TOKENS = 6144  # per planning turn with planner_think (§83): reasoning + the tool calls
 
 # prompt="v2" (§73): search only for missing pieces. Fixed over-searching but
 # under-searched multi-hop questions (79 → 67 %), so not the default.
@@ -138,7 +139,7 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
              on_search=lambda query, found: None, facts=None, mode="hybrid",
              max_searches=AGENT_DEFAULTS["max_searches"], stop_on_nothing_new=False, replace=False,
              filter_found=AGENT_DEFAULTS["filter_found"], sufficiency=False,
-             prompt=AGENT_DEFAULTS["prompt"], keep_named=False, **knobs):
+             prompt=AGENT_DEFAULTS["prompt"], keep_named=False, planner_think=False, **knobs):
     """Collect excerpts for the question: one normal search, then the model's own.
 
     Returns (results, trace). results are numbered in order ([1] first), the
@@ -160,7 +161,8 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     kept, only the rest is filtered (§74). prompt: "v1" (default, the first
     prompt), "v2" (searches only for missing pieces; under-searched, §73) or
     "v3" (v1 + a hint for "what next after X" questions, §78) or "v4" (that
-    hint limited to one search, §79)."""
+    hint limited to one search, §79). planner_think: the planner reasons
+    before choosing its searches (§83; same deterministic model)."""
     first_facts = facts.for_question(question) if facts else []
     first_chunks = searcher.search(question, k=k, mode=mode, history=history, **knobs)
     results = first_facts + first_chunks
@@ -191,8 +193,9 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
         if len(results) >= MAX_CHUNKS or (max_searches is not None and calls >= max_searches):
             break
         reply = client.chat.completions.create(
-            model=model, messages=messages, tools=tools, max_tokens=STEP_TOKENS,
-            extra_body=thinking_options(False))
+            model=model, messages=messages, tools=tools,
+            max_tokens=THINK_STEP_TOKENS if planner_think else STEP_TOKENS,
+            extra_body=thinking_options(planner_think))
         message = reply.choices[0].message
         if not message.tool_calls:  # DONE, or it answered anyway: stop gathering
             break
