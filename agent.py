@@ -60,7 +60,7 @@ SEARCH_TOOL = {
 TOOLS = [SEARCH_TOOL]
 
 # The default agent setup (§75); eval.py --agent-options overrides it.
-AGENT_DEFAULTS = {"prompt": "v1", "filter_found": True}
+AGENT_DEFAULTS = {"prompt": "v1", "filter_found": True, "max_searches": 10}  # cap: §81
 
 # Experiment options (§73); eval.py --agent-options.
 SUFFICIENCY_PROMPT = """You check whether excerpts from the Terraria Wiki are enough to answer a question completely.
@@ -136,7 +136,7 @@ AGENT_PROMPT_V4 = AGENT_PROMPT_V1 + PROGRESSION_HINT_ONE
 
 def research(question, searcher, client, model, k=8, history=None, steps=AGENT_STEPS,
              on_search=lambda query, found: None, facts=None, mode="hybrid",
-             max_searches=None, stop_on_nothing_new=False, replace=False,
+             max_searches=AGENT_DEFAULTS["max_searches"], stop_on_nothing_new=False, replace=False,
              filter_found=AGENT_DEFAULTS["filter_found"], sufficiency=False,
              prompt=AGENT_DEFAULTS["prompt"], keep_named=False, **knobs):
     """Collect excerpts for the question: one normal search, then the model's own.
@@ -149,8 +149,8 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     sources the question clearly asks for up front, as one-shot does; None
     for search only. mode, knobs: passed to every search (search.py).
 
-    Experiment options (§73; filter_found and prompt="v1" are the defaults,
-    AGENT_DEFAULTS, the rest off): max_searches caps the tool
+    Experiment options (§73; filter_found, prompt="v1" and max_searches=10
+    are the defaults, AGENT_DEFAULTS, the rest off): max_searches caps the tool
     calls; stop_on_nothing_new ends the loop after a call that adds nothing;
     replace keeps at most k wiki chunks, agent results taking the place of
     the first search's lowest-ranked ones; filter_found keeps only the found

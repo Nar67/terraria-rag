@@ -135,6 +135,13 @@ def test_named():
 
 
 def test_defaults_are_the_first_prompt_with_the_filter():
-    assert agent.AGENT_DEFAULTS == {"prompt": "v1", "filter_found": True}
+    assert agent.AGENT_DEFAULTS == {"prompt": "v1", "filter_found": True, "max_searches": 10}
     from eval import parse_agent_options
     assert parse_agent_options("filter_found=false,prompt=v2") == {"filter_found": False, "prompt": "v2"}
+
+
+
+def test_default_cap_stops_a_runaway():
+    """One turn asking for 15 lookups: only the first 10 run (§81)."""
+    _, trace = research_nofilter("Q", FakeSearcher(), client([[f"T{i}" for i in range(15)], []]), "m", k=1)
+    assert len(trace) == 1 + 10
