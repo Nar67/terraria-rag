@@ -280,7 +280,7 @@ def main():
                             help="one search per question, no agent (the default without --answers)")
     ap.add_argument("--agent-options", type=parse_agent_options, default={},
                     help="with --agent, experiment options (§73), comma-separated: max_searches=N, "
-                         "stop_on_nothing_new, replace, filter_found, keep_named, sufficiency, prompt=v1|v2")
+                         "stop_on_nothing_new, replace, filter_found, keep_named, sufficiency, prompt=v1|v2|v3|v4")
     ap.add_argument("--temperature", default="model",
                     help='with --answers: sampling temperature; "model" (default) sends none, so the '
                          "model's own setting (e.g. from an Ollama Modelfile) applies")

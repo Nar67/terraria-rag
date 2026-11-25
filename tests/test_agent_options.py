@@ -92,6 +92,10 @@ def test_prompt_option_selects_the_planning_prompt():
     assert seen["system"] == agent.AGENT_PROMPT_V1
     agent.research("Q", FakeSearcher(), c, "m", k=8, prompt="v2")
     assert seen["system"] == agent.AGENT_PROMPT
+    agent.research("Q", FakeSearcher(), c, "m", k=8, prompt="v3")
+    assert seen["system"] == agent.AGENT_PROMPT_V1 + agent.PROGRESSION_HINT
+    agent.research("Q", FakeSearcher(), c, "m", k=8, prompt="v4")
+    assert seen["system"] == agent.AGENT_PROMPT_V1 + agent.PROGRESSION_HINT_ONE
 
 
 def test_parse_prompt_option():

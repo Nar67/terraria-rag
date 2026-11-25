@@ -118,6 +118,22 @@ FACT_PROMPT_V1 = """
 You can also look up exact data from the wiki's infoboxes, more reliable than reading tables: drops(name, mode) for what an enemy or boss drops and how often per difficulty, stats(name, mode) for its health, damage and defense, recipe(item) for how an item is crafted, conditions(name) for what makes an enemy, boss, NPC or event spawn, appear, move in or start, progression(name) for what a boss unlocks and what comes next, bosses(stage) for all bosses of a stage marked optional or not. Use them for questions about drops, stats, crafting, spawning, progression or boss lists, and for the items, bosses or ingredients an answer depends on."""
 
 
+# prompt="v3" (§78): the default prompt plus a hint for "what next after X"
+# questions, which searched X's own progression again instead of what beating
+# X opens (next-after-skeletron never looked up the Dungeon's loot).
+PROGRESSION_HINT = """
+
+For a question about what to do after a boss, event or step: if the excerpts say that finishing it opens a place or makes something available (an area, a biome, NPCs, a shop, new items), search that place or thing by name together with what a player wants from it, for example "<place> loot" or "<NPC> shop", so the answer can say what is there."""
+AGENT_PROMPT_V3 = AGENT_PROMPT_V1 + PROGRESSION_HINT
+
+# prompt="v4" (§79): the same hint limited to one search. v3 searched 4 times
+# on "what next" questions and the longer answers carried slips (§78).
+PROGRESSION_HINT_ONE = """
+
+For a question about what to do after a boss, event or step: if the excerpts say that finishing it opens a place or makes something available (an area, a biome, NPCs, a shop, new items) but don't say what is there, make one search for the most important such place or thing, by name together with what a player wants from it, for example "<place> loot". Only one search for this; don't look up every NPC or item it unlocks."""
+AGENT_PROMPT_V4 = AGENT_PROMPT_V1 + PROGRESSION_HINT_ONE
+
+
 def research(question, searcher, client, model, k=8, history=None, steps=AGENT_STEPS,
              on_search=lambda query, found: None, facts=None, mode="hybrid",
              max_searches=None, stop_on_nothing_new=False, replace=False,
@@ -142,7 +158,9 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     "are these excerpts enough?" question before any search. keep_named
     (with filter_found): excerpts from a page the query names are always
     kept, only the rest is filtered (§74). prompt: "v1" (default, the first
-    prompt) or "v2" (searches only for missing pieces; under-searched, §73)."""
+    prompt), "v2" (searches only for missing pieces; under-searched, §73) or
+    "v3" (v1 + a hint for "what next after X" questions, §78) or "v4" (that
+    hint limited to one search, §79)."""
     first_facts = facts.for_question(question) if facts else []
     first_chunks = searcher.search(question, k=k, mode=mode, history=history, **knobs)
     results = first_facts + first_chunks
@@ -158,8 +176,11 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
             return results, trace
         missing = verdict.split(":", 1)[1].strip() if ":" in verdict else ""
     tools = TOOLS + (FACT_TOOLS if facts else [])
-    system = AGENT_PROMPT + (FACT_PROMPT if facts else "") if prompt != "v1" else \
-        AGENT_PROMPT_V1 + (FACT_PROMPT_V1 if facts else "")
+    if prompt == "v2":
+        system = AGENT_PROMPT + (FACT_PROMPT if facts else "")
+    else:
+        planning = {"v3": AGENT_PROMPT_V3, "v4": AGENT_PROMPT_V4}.get(prompt, AGENT_PROMPT_V1)
+        system = planning + (FACT_PROMPT_V1 if facts else "")
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": f"Question: {question}\n\nExcerpts found so far:\n\n{format_sources(results)}"
                                             + (f"\n\nA check found this missing: {missing}" if missing else "")}]
