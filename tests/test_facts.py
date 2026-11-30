@@ -84,6 +84,34 @@ def test_parse_recipes_with_rowspan_and_version_note():
     assert recipes[1]["ingredients"] == [{"item": "Lens", "amount": "6"}]  # second row inherits result + station
 
 
+def _cell(col, name, rowspan=1):
+    span = f' rowspan="{rowspan}"' if rowspan > 1 else ""
+    inner = f'<ul><li><span class="i"><a title="{name}">{name}</a></span></li></ul>' if col == "ingredients" \
+        else f'<span class="i"><a title="{name}">{name}</a></span>'
+    return f'<td class="{col}"{span}>{inner}</td>'
+
+
+def test_parse_recipes_station_spans_follow_each_other():
+    """Two stations each shared by two rows: the second span starts where the
+    first ends, and a row after both has its own station."""
+    rows = [
+        _cell("result", "A") + _cell("ingredients", "Wood") + _cell("station", "Work Bench", 2),
+        _cell("result", "B") + _cell("ingredients", "Wood"),
+        _cell("result", "C") + _cell("ingredients", "Iron Bar") + _cell("station", "Iron Anvil", 2),
+        _cell("result", "D") + _cell("ingredients", "Iron Bar"),
+        _cell("result", "E") + _cell("ingredients", "Gel"),          # no station cell after a span
+        _cell("result", "F") + _cell("ingredients", "Gel") + _cell("station", "Furnace", 3),
+        _cell("result", "G") + _cell("ingredients", "Gel"),
+        _cell("result", "H"),                                          # no ingredients: not a recipe
+    ]
+    html = '<table class="recipes"><tr><th>Result</th><th>Ingredients</th><th>Station</th></tr>' + \
+        "".join(f"<tr>{r}</tr>" for r in rows) + "</table>"
+    recipes = parse_page(html, "Test")["recipes"]
+    assert [(r["result"], r["station"]) for r in recipes] == [
+        ("A", "Work Bench"), ("B", "Work Bench"), ("C", "Iron Anvil"), ("D", "Iron Anvil"),
+        ("E", ""), ("F", "Furnace"), ("G", "Furnace")]
+
+
 def test_item_names_without_a_link():
     """Cells as on the wiki's list pages (Bathtubs, Dungeon_Bricks, Buckets):
     the item's name only as a span title, next to a version mark, an amount,
@@ -218,6 +246,53 @@ def test_parse_conditions():
     assert "Some drop" not in c["intro"] and "Type: NPC" not in c["intro"]       # infobox lines left out
     assert [s["heading"] for s in c["sections"]] == ["Spawn conditions"]
     assert c["notes"] == ["- She will not move in if the house is in an evil biome."]  # healing tip left out
+    assert c["sections"][0]["text"] == "- Only after the Merchant is present."
+    assert "Merchant" not in c["intro"] and "Spawn conditions" not in c["intro"]
+
+
+def test_parse_conditions_section_keeps_its_subsections_and_stops_at_the_next():
+    md = ("# X\n\nIntro.\n\n## Spawn\nOnly at night.\n### In Hardmode\nAlso in the day.\n"
+          "## Behavior\nIt flies.\n")
+    c = parse_conditions(md, "X")
+    assert c["sections"] == [{"heading": "Spawn", "text": "Only at night.\n### In Hardmode\nAlso in the day."}]
+
+
+def test_parse_conditions_leaves_out_stat_lines_outside_the_infobox():
+    md = "# X\n\n[Statistics]\n\nType: Enemy\n\nX only appears at night.\n"
+    assert parse_conditions(md, "X")["intro"] == "X only appears at night."
+
+
+def test_parse_conditions_intro_without_a_title():
+    assert parse_conditions("X only appears at night.\n", "X")["intro"] == "X only appears at night."
+
+
+def test_parse_conditions_special_rules_take_the_next_13_indented_lines():
+    rules = [f"  - rule {n}" for n in range(1, 16)]
+    md = "\n".join(["# X", "", "- other list", "  - not a rule",
+                     "- X has special spawning restrictions:"] + rules)
+    special = parse_conditions(md, "X")["special_rules"].splitlines()
+    assert special == ["- X has special spawning restrictions:"] + rules[:13]
+
+
+def test_parse_conditions_special_rules_from_an_indented_line():
+    md = "# X\n\n- Spawning:\n  - X can only spawn if it rains.\n  - and at night.\n"
+    assert parse_conditions(md, "X")["special_rules"] == "- X can only spawn if it rains.\n  - and at night."
+
+
+def test_parse_conditions_notes_need_a_condition_and_spawning():
+    md = ("# X\n\n## Notes\n- It cannot be sold.\n- It only spawns at night.\n"
+          "- It spawns in groups.\n")
+    assert parse_conditions(md, "X")["notes"] == ["- It only spawns at night."]
+
+
+@pytest.mark.parametrize("md, kept", [
+    ("# X\n\n## Spawn\nOnly at night.\n", True),                         # a section only
+    ("# X\n\n## Trivia\n- X can only spawn if it rains.\n", True),       # special rules only
+    ("# X\n\n## Notes\n- It only spawns at night.\n", True),             # a note only
+    ("# X\n\n## Trivia\n- Named after a cat.\n", False),                 # nothing about spawning
+])
+def test_parse_conditions_none_without_any_condition(md, kept):
+    assert (parse_conditions(md, "X") is not None) is kept
 
 
 @pytest.mark.parametrize("question, wanted", [

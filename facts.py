@@ -209,16 +209,17 @@ def parse_recipes(soup, page):
     for table in soup.select("table.recipes"):
         carried = {}  # column class -> (cell, rows left) for rowspan cells
         for row in table.select("tr"):
-            cells = {next(iter(td.get("class") or ["?"])): td for td in row.find_all("td")}
+            own = {next(iter(td.get("class") or ["?"])): td for td in row.find_all("td")}
+            cells = dict(own)
             for col, (cell, left) in list(carried.items()):
-                if col not in cells:
-                    cells[col] = cell
-                    carried[col] = (cell, left - 1)
-                if carried[col][1] <= 0:
+                if col in own or left <= 0:  # a cell of its own ends the span
                     del carried[col]
-            for col, cell in list(cells.items()):
+                    continue
+                cells[col] = cell
+                carried[col] = (cell, left - 1)
+            for col, cell in own.items():  # only a row's own cells start a span
                 span = int(cell.get("rowspan") or 1)
-                if span > 1 and col not in carried:
+                if span > 1:
                     carried[col] = (cell, span - 1)
             if "result" not in cells or "ingredients" not in cells:
                 continue

@@ -86,3 +86,56 @@ def test_form_life_is_written_out():
         "Classic: 30000 (this form starts when health falls to 15000) / "
         "Expert: 42000 (this form starts when health falls to 21000)")
     assert form_life("Classic: 4400 / Expert: 8800") == "Classic: 4400 / Expert: 8800"
+
+
+def _recipe_table(rows, caption=""):
+    from bs4 import BeautifulSoup
+    cap = f"<caption>{caption}</caption>" if caption else ""
+    html = (f'<table class="recipes">{cap}<tr><th>Result</th><th>Ingredients</th><th>Crafting station</th></tr>'
+            + "".join(f"<tr>{r}</tr>" for r in rows) + "</table>")
+    return BeautifulSoup(html, "lxml").table
+
+
+def _td(col, *names, rowspan=1):
+    span = f' rowspan="{rowspan}"' if rowspan > 1 else ""
+    if col == "ingredients":
+        inner = "<ul>" + "".join(f"<li>{item(n)}</li>" for n in names) + "</ul>"
+    else:
+        inner = "".join(item(n) for n in names)
+    return f'<td class="{col}"{span}>{inner}</td>'
+
+
+def test_recipe_lines_repeat_shared_cells_for_their_rows_only():
+    from extract import recipe_lines
+    table = _recipe_table([
+        _td("result", "A") + _td("ingredients", "Wood", rowspan=2) + _td("station", "Iron Anvil", "Lead Anvil", rowspan=3),
+        _td("result", "B"),
+        _td("result", "C") + _td("ingredients", "Gel"),
+        _td("result", "D") + _td("ingredients", "Iron Bar"),
+    ])
+    assert recipe_lines(table)[1:] == [
+        "A | Wood | Iron Anvil or Lead Anvil",
+        "B | Wood | Iron Anvil or Lead Anvil",
+        "C | Gel | Iron Anvil or Lead Anvil",
+        "D | Iron Bar | ",
+    ]
+
+
+def test_recipe_lines_caption_station_fills_rows_without_one():
+    """Station pages name the station in the caption; a row's own station wins."""
+    from extract import recipe_lines
+    table = _recipe_table([
+        _td("result", "A") + _td("ingredients", "Wood"),
+        _td("result", "B") + _td("ingredients", "Wood") + _td("station", "Sawmill"),
+    ], caption="Work Bench")
+    assert recipe_lines(table)[1:] == ["A | Wood | Work Bench", "B | Wood | Sawmill"]
+
+
+def test_recipe_lines_keep_rows_with_a_row_header_or_only_a_result():
+    from extract import recipe_lines
+    table = _recipe_table([
+        "<th>1</th>" + _td("result", "A") + _td("ingredients", "Wood") + _td("station", "Work Bench"),
+        _td("result", "B") + '<td class="ingredients"></td>' + _td("station", "Work Bench"),
+        '<td class="result"></td><td class="ingredients"></td>',
+    ])
+    assert recipe_lines(table)[1:] == ["A | Wood | Work Bench", "B |  | Work Bench"]
