@@ -17,3 +17,17 @@ def test_page_url(title, url):
 
 def test_file_name_has_no_folders():
     assert file_name("Recipes/Hardmode_Anvil") == "Recipes%2FHardmode_Anvil"
+
+
+def test_import_leaves_sys_path_alone():
+    """Importing download must not put its folder on sys.path: a copy of the
+    project that links to these files (mutation testing) would otherwise load
+    the real modules instead of its own (DEVLOG §88)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = "import sys; before = list(sys.path); import download; print(sys.path == before)"
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent,
+                         capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "True"

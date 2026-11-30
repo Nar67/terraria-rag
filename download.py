@@ -34,9 +34,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import add_logging_args, setup_logging  # noqa: E402
-from extract import extract  # noqa: E402  (extract.py sits next to this script)
+from config import add_logging_args, setup_logging
+from extract import extract
 
 log = logging.getLogger("rag.download")
 
