@@ -75,8 +75,14 @@ def bootstrap_ci(diffs, samples=BOOTSTRAP_SAMPLES, seed=0):
     """Paired bootstrap 95% interval of the mean of per-question differences."""
     rng = random.Random(seed)
     n = len(diffs)
-    means = sorted(sum(rng.choices(diffs, k=n)) / n for _ in range(samples))
-    return means[int(0.025 * samples)], means[int(0.975 * samples) - 1]
+    return middle_95(sorted(sum(rng.choices(diffs, k=n)) / n for _ in range(samples)))
+
+
+def middle_95(values):
+    """The 2.5th and 97.5th percentiles of sorted values: 2.5% of them lie
+    below the first and 2.5% above the second."""
+    n = len(values)
+    return values[int(0.025 * n)], values[int(0.975 * n) - 1]
 
 
 def compare(a, b, list_changes=False):
