@@ -55,18 +55,18 @@ def cited_sentences(answer, count):
 
 def check(client, model, sentence, sources):
     """One verdict for a sentence against the given sources."""
-    from llm import thinking_options
+    from llm import request_options
     from pipeline import format_sources
     from judge import RETRY_TEMPERATURE, quote_in
     user = f"Excerpts:\n\n{format_sources(sources)}\n\nSentence to check:\n{re.sub(r'\[\d+\]', '', sentence).strip()}"
-    request = dict(model=model, max_tokens=1024, extra_body=thinking_options(False) or None,
+    request = dict(model=model, max_tokens=1024,
                    messages=[{"role": "system", "content": PROMPT}, {"role": "user", "content": user}],
                    response_format={"type": "json_schema", "json_schema": {"name": "check", "schema": SCHEMA}})
     v = None
     # like judge.py (§39): a verdict cut off at the cap (the model looping) is
     # retried once with a little randomness (fixed seed, so it repeats)
     for extra in ({}, {"temperature": RETRY_TEMPERATURE, "seed": 0}):
-        r = client.chat.completions.create(**request, **extra)
+        r = client.chat.completions.create(**request, **request_options(False, **extra))
         try:
             if r.choices[0].finish_reason != "length":
                 v = json.loads(r.choices[0].message.content)

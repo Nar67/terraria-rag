@@ -42,6 +42,41 @@ def test_thinking_options(think, options):
     assert thinking_options(think) == options
 
 
+@pytest.mark.parametrize("think", [None, True, False])
+def test_request_options_unchanged_for_ollama(monkeypatch, think):
+    """Ollama gets exactly the old request: the Modelfile does the sampling, so
+    runs against the baseline stay comparable."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: True)
+    assert llm.request_options(think) == {"extra_body": thinking_options(think) or None}
+    assert llm.request_options(think, 0.3, seed=42) == {
+        "extra_body": thinking_options(think) or None, "temperature": 0.3, "seed": 42}
+
+
+def test_request_options_strict_server_gets_only_openai_fields(monkeypatch):
+    """OVH AI Endpoints answers 400 to chat_template_kwargs and top_k (F.27)."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: False)
+    monkeypatch.setattr(llm, "LLM_STRICT", True)
+    assert llm.request_options(False) == {"temperature": 0, "top_p": 0.95, "reasoning_effort": "none",
+                                          "extra_body": None}
+    assert llm.request_options(True) == {"temperature": 1.0, "top_p": 0.95, "presence_penalty": 1.5,
+                                         "extra_body": None}
+    # an explicit temperature/seed (judge retry, eval --temperature) wins
+    assert llm.request_options(False, 0.3, seed=0)["temperature"] == 0.3
+    # gpt-oss can't switch reasoning off: its "no thinking" is "low"
+    monkeypatch.setattr(llm, "NO_THINK_EFFORT", "low")
+    assert llm.request_options(False)["reasoning_effort"] == "low"
+
+
+def test_request_options_other_server_gets_modelfile_sampling(monkeypatch):
+    """llama.cpp and the like: the Modelfile's sampling plus the template switch."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: False)
+    monkeypatch.setattr(llm, "LLM_STRICT", False)
+    options = llm.request_options(True)
+    assert options["temperature"] == 1.0 and options["presence_penalty"] == 1.5
+    assert options["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}, "top_k": 20, "min_p": 0}
+    assert llm.request_options(False)["extra_body"]["top_k"] == 20
+
+
 @pytest.mark.parametrize("think, cap", [
     (False, MAX_ANSWER_TOKENS),
     (True, MAX_THINKING_TOKENS),

@@ -34,7 +34,7 @@ from pathlib import Path
 
 from config import HERE, Progress, add_logging_args, setup_logging
 from search import open_collection
-from llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, thinking_options
+from llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, request_options
 from pipeline import format_sources
 from signals import REFUSAL  # eval.py's out-of-scope check (§66)
 
@@ -166,15 +166,15 @@ def judge_one(client, model, question, row, sources, think):
                    "response_format": {"type": "json_schema", "json_schema": {"name": "verdict", "schema": VERDICT_SCHEMA}}}
     retried = False
     reply = client.chat.completions.create(model=model, messages=messages,
-                                           extra_body=thinking_options(think) or None, **request)
+                                           **request_options(think), **request)
     if reply.choices[0].finish_reason == "length" and not think:
         # At temperature 0 a verdict now and then loops (the same claim over
         # and over) or drifts into listing the excerpts' sentences as claims,
         # and never ends. One retry with a little randomness (fixed seed, so
         # it repeats) finished both such verdicts of the 133-question run.
         retried = True
-        reply = client.chat.completions.create(model=model, messages=messages, temperature=RETRY_TEMPERATURE,
-                                               seed=0, extra_body=thinking_options(think) or None, **request)
+        reply = client.chat.completions.create(model=model, messages=messages,
+                                               **request_options(think, RETRY_TEMPERATURE, seed=0), **request)
     text = reply.choices[0].message.content or ""
     if reply.choices[0].finish_reason == "length":
         return {"error": f"verdict cut off at {request['max_tokens']} tokens"}

@@ -7,6 +7,10 @@ Any OpenAI-compatible chat server works for answers:
                  and qwen3.5-9b-rag without reasoning (models/Modelfile*)
 - RAG_LLM_KEY    API key, if the server needs one
 - RAG_LLM_TIMEOUT  seconds to wait for the server (default 300)
+- RAG_LLM_STRICT  1 = the server takes only standard OpenAI request fields
+                 (OVH AI Endpoints: 400 on chat_template_kwargs and top_k)
+- RAG_LLM_NO_THINK_EFFORT  with RAG_LLM_STRICT: reasoning_effort for "no
+                 thinking" (default none; gpt-oss needs low)
 
 The reasoning budget (stop a reasoning model that loops, then make it
 answer, DEVLOG §26) continues the turn through Ollama's raw /api/generate in
@@ -35,6 +39,18 @@ ANSWER_MODEL = "qwen3.5-9b-rag"        # models/Modelfile: temperature 0
 THINK_MODEL = "qwen3.5-9b-rag-think"   # models/Modelfile.think: Qwen's thinking-mode sampling
 LLM_KEY = os.environ.get("RAG_LLM_KEY", "none")
 LLM_TIMEOUT = float(os.environ.get("RAG_LLM_TIMEOUT", "300"))  # seconds; local models can be slow
+LLM_STRICT = os.environ.get("RAG_LLM_STRICT", "") not in ("", "0")
+# reasoning_effort for "no thinking" on strict servers: gpt-oss can't switch
+# reasoning off (400 on "none"), its lowest is "low" (DEVLOG §101)
+NO_THINK_EFFORT = os.environ.get("RAG_LLM_NO_THINK_EFFORT", "none")
+# The sampling in models/Modelfile and Modelfile.think. Ollama applies it by
+# model name; other servers have one model and their own defaults, so it is
+# sent with each request there (top_k/min_p only where the server takes them).
+SAMPLING = {
+    False: {"temperature": 0, "top_p": 0.95},                            # Modelfile
+    True: {"temperature": 1.0, "top_p": 0.95, "presence_penalty": 1.5},  # Modelfile.think
+}
+SAMPLING_EXTRA = {False: {"top_k": 20}, True: {"top_k": 20, "min_p": 0}}
 
 
 def explain(error):
@@ -149,6 +165,29 @@ def thinking_options(think):
     return options
 
 
+def request_options(think, temperature=None, seed=None):
+    """Keyword arguments for chat.completions.create: the reasoning switch and
+    the sampling. think: True/False/None as in thinking_options; temperature
+    and seed, when given, override the defaults.
+
+    Ollama: exactly what was sent before (the Modelfile does the sampling).
+    Other servers: the Modelfile sampling as request fields; with
+    RAG_LLM_STRICT only standard OpenAI fields (reasoning_effort, no
+    chat_template_kwargs, top_k or min_p)."""
+    explicit = {k: v for k, v in (("temperature", temperature), ("seed", seed)) if v is not None}
+    if server_is_ollama():
+        return {"extra_body": thinking_options(think) or None, **explicit}
+    reasons = think is not False
+    options = dict(SAMPLING[reasons])
+    if LLM_STRICT:
+        if think is False:
+            options["reasoning_effort"] = NO_THINK_EFFORT
+        extra = {}
+    else:
+        extra = {**thinking_options(think), **SAMPLING_EXTRA[reasons]}
+    return {**options, **explicit, "extra_body": extra or None}
+
+
 # Output caps. Without them a model stuck in a loop generates until the context
 # is full: thinking + forced JSON once ran 19-29k tokens (5-7 min of full GPU
 # load) and froze the whole PC (DEVLOG §20). Normal answers are 150-300 tokens;
@@ -226,13 +265,10 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
     REASONING_BUDGET (or `budget`, for experiments) is stopped and the model
     is made to answer (see above).
     """
-    sampling = {} if temperature is None else {"temperature": temperature}
-    if seed is not None:  # repeatable runs with a sampling model
-        sampling["seed"] = seed
     stream = client.chat.completions.create(
         model=model, messages=messages, stream=True,
         max_tokens=max_tokens or max_answer_tokens(think),
-        extra_body=thinking_options(think) or None, **sampling)
+        **request_options(think, temperature, seed))  # seed: repeatable runs with a sampling model
     reasoning, answer = [], []
     cut_off = over_budget = False
 

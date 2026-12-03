@@ -21,7 +21,7 @@ import json
 import logging
 import re
 
-from llm import thinking_options
+from llm import request_options
 from pipeline import format_sources
 from search import normalize
 
@@ -195,7 +195,7 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
         reply = client.chat.completions.create(
             model=model, messages=messages, tools=tools,
             max_tokens=THINK_STEP_TOKENS if planner_think else STEP_TOKENS,
-            extra_body=thinking_options(planner_think))
+            **request_options(planner_think))
         message = reply.choices[0].message
         if not message.tool_calls:  # DONE, or it answered anyway: stop gathering
             break
@@ -245,7 +245,7 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
 def _ask(client, model, system, user, max_tokens):
     reply = client.chat.completions.create(
         model=model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        max_tokens=max_tokens, extra_body=thinking_options(False))
+        max_tokens=max_tokens, **request_options(False))
     return reply.choices[0].message.content or ""
 
 
