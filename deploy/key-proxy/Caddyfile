@@ -1,0 +1,29 @@
+# Key proxy for OVH AI Endpoints (DEVLOG F.27).
+#
+# The app and eval.py call http://<this>:8098/v1 with no key; Caddy adds the
+# Authorization header from the Podman secret mounted at
+# /run/secrets/ovh_ai_key, read at request time. Nothing else in the stack
+# holds the key. Only the two endpoints the app uses are forwarded.
+{
+	admin off      # no admin API: nothing can read or change the config at runtime
+	auto_https off # plain HTTP on the internal network / 127.0.0.1 only
+}
+
+:8098 {
+	@allowed path /v1/chat/completions /v1/models
+	handle @allowed {
+		reverse_proxy https://oai.endpoints.kepler.ai.cloud.ovh.net {
+			header_up Host {upstream_hostport}
+			# OVH's gateway answers 426 "Please use HTTPS" to X-Forwarded-Proto:
+			# http (the client->proxy leg); and users' IPs are none of its business
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up Authorization "Bearer {file./run/secrets/ovh_ai_key}"
+			flush_interval -1 # stream answers (SSE) without buffering
+		}
+	}
+	# Everything else, including Ollama's /api/version probe, so llm.py
+	# knows this isn't Ollama.
+	respond 404
+}

@@ -11,6 +11,12 @@ __pycache__/
 .venv/
 venv/
 
+# Secrets never go in the repo (DEVLOG F.27: the OVH key lives in KWallet / a Podman secret)
+.env*
+
+# Claude Code: personal settings (the shared .claude/settings.json is committed)
+.claude/settings.local.json
+
 # Local notes
 NEXT_STEPS.md
 index/

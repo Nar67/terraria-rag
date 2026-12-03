@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(secret-tool *)",
+      "Bash(printenv *)",
+      "Read(//run/secrets/**)",
+      "Read(~/.local/share/containers/storage/secrets/**)",
+      "Read(~/.local/share/kwalletd/**)",
+      "Read(//proc/*/environ)",
+      "Read(./.env*)"
+    ],
+    "ask": [
+      "Edit(./.claude/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-secrets.py\"",
+            "onFailure": "block",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
