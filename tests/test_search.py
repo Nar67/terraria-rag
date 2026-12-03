@@ -61,6 +61,19 @@ def test_rerank_reorders_the_fused_candidates():
     assert reranked[0]["rerank"] == 2
 
 
+def test_rerank_weight_blends_reranker_and_fused_order():
+    texts = {"A#1": "about slimes", "B#1": "Plantera health 42000", "C#1": "Plantera drops"}
+    s = fake_searcher(texts)
+    s._rerankers = {"fake": type("R", (), {"rerank": lambda self, q, docs: [
+        sum(w in d.lower() for w in q.lower().split()) for d in docs]})()}
+    # fused A, B, C; reranker B, C, A
+    def top(weight):
+        return [r["id"] for r in s.search("plantera health", k=3, spell_cutoff=0, rerank="fake", rerank_pool=3, rerank_weight=weight)]
+    assert top(0) == ["A#1", "B#1", "C#1"]      # weight 0: fused order
+    assert top(10) == ["B#1", "C#1", "A#1"]     # heavy weight: reranker order
+    assert top(1) == ["B#1", "A#1", "C#1"]      # equal: B (2nd + 1st) beats A (1st + 3rd) beats C (3rd + 2nd)
+
+
 def test_dedup_skips_copied_chunks():
     infobox = "Infobox: King Slime\n[Drops]\n- Royal Gel 100%\n- Slime Staff 3.33%\n- Ninja Hood 33%"
     texts = {"King Slime#1": "King Slime\n" + infobox,

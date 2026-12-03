@@ -224,7 +224,8 @@ class Searcher:
 
     def search(self, query, k=8, mode="hybrid", history=None, pool=None,
                vector_weight=None, title_boost=None, trivia_weight=None, title_max_share=None,
-               spell_cutoff=None, rerank=None, rerank_pool=20, dedup=None, part_title_weight=None):
+               spell_cutoff=None, rerank=None, rerank_pool=20, rerank_weight=None, dedup=None,
+               part_title_weight=None):
         """Top k chunks for a query, best first.
 
         history: True/False to include History chunks or not, None to decide
@@ -242,6 +243,11 @@ class Searcher:
         rerank         a cross-encoder model name (fastembed): re-scores the
                        top rerank_pool fused candidates against the query and
                        keeps the best k (DEVLOG §52); None = fused order
+        rerank_weight  None = the reranker's order alone (§52); a number =
+                       blend it with the fused order instead, by reciprocal
+                       rank: 1/(RRF_K + fused rank) + rerank_weight/(RRF_K +
+                       rerank rank), so the title boost and the wiki tables
+                       the fused order favours still count (§89)
         part_title_weight  score factor for pages named in the query only as
                        part of a longer title ("Wizard" in "Rune Wizard")
         dedup          skip a chunk whose text is a copy (this share of its
@@ -303,8 +309,14 @@ class Searcher:
         if rerank:
             candidates = order[:max(rerank_pool, k)]
             rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates]), strict=True))
+            by_rerank = sorted(candidates, key=rerank_scores.get, reverse=True)
+            if rerank_weight is not None:
+                rerank_rank = {cid: rank for rank, cid in enumerate(by_rerank, 1)}
+                blend = {cid: 1 / (RRF_K + rank) + rerank_weight / (RRF_K + rerank_rank[cid])
+                         for rank, cid in enumerate(candidates, 1)}
+                by_rerank = sorted(candidates, key=blend.get, reverse=True)
             # the rest of the fused order after them, so dedup can still fill k
-            order = sorted(candidates, key=rerank_scores.get, reverse=True) + order[len(candidates):]
+            order = by_rerank + order[len(candidates):]
         if dedup:
             picked, kept = [], []
             for cid in order:
