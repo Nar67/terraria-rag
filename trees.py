@@ -166,6 +166,8 @@ h1 { font-size: 1.4rem; } a { color: #8fd3ff; text-decoration: none; }
 .tree > li { padding-top: 0; } .tree > li::before, .tree > li::after { display: none; }
 .item { display: inline-block; background: #1c2a63; border: 1px solid #3f55b0; border-radius: 6px;
   padding: .4rem .6rem; min-width: 6rem; }
+img { -webkit-user-drag: none; user-select: none; }
+#canvas img { pointer-events: none; }  /* a drag on a sprite moves the tree, a tap reaches the item */
 .item img { image-rendering: pixelated; max-height: 40px; max-width: 48px; display: block; margin: 0 auto .2rem; }
 .name { font-weight: 600; font-size: .85rem; } .amount { color: #f6d55c; font-size: .8rem; }
 .station { color: #8fd694; font-size: .7rem; margin-top: .15rem; }
@@ -195,6 +197,34 @@ h1 { font-size: 1.4rem; } a { color: #8fd3ff; text-decoration: none; }
 #panel .pick { background: none; border: 0; color: #f6d55c; font-size: 1rem; cursor: pointer; margin-right: .3rem; }
 #panel .have-toggle { display: block; margin: .3rem 0 .5rem; font-weight: 600; }
 .muted { color: #a9b2dc; font-size: .8rem; }
+.raw h2 { font-size: 1.1rem; }
+/* embedded in the web app (?embed=1): the tree fills the frame, everything
+   else floats over it */
+body.embed { height: 100vh; overflow: hidden; position: relative; }
+body.embed #viewport { position: absolute; inset: 0; height: auto; border: 0; border-radius: 0;
+  background: radial-gradient(ellipse at 50% 0%, #15205a, #0a1130 70%); }
+.float { background: rgba(14, 22, 56, .92); border: 1px solid #3f55b0; border-radius: 12px;
+  box-shadow: 0 10px 30px #0008; backdrop-filter: blur(6px); }
+body.embed .toolbar { position: absolute; left: 12px; bottom: 12px; z-index: 3; margin: 0; padding: .3rem;
+  border-radius: 999px; }
+body.embed .toolbar button { border-radius: 999px; background: transparent; border-color: transparent; }
+body.embed .toolbar button:hover { background: #1c2a63; }
+body.embed .toolbar .hint { padding-right: .6rem; }
+body.embed #panel { position: absolute; top: 12px; right: 12px; z-index: 4; margin: 0; width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 24px); overflow: auto; }
+body.embed .raw { position: absolute; right: 12px; bottom: 12px; z-index: 3; margin: 0; padding: .5rem .9rem;
+  width: min(340px, calc(100% - 24px)); max-height: 45%; overflow: auto; }
+body.embed .raw h2 { font-size: .9rem; margin: .2rem 0 .4rem; cursor: pointer; user-select: none; }
+body.embed .raw h2::after { content: ' ▾'; color: #a9b2dc; }
+body.embed .raw.closed h2::after { content: ' ▸'; }
+body.embed .raw.closed #rawlist { display: none; }
+body.embed .raw span { font-size: .85rem; }
+body.embed .credit { position: absolute; left: 14px; top: 8px; margin: 0; font-size: .65rem; opacity: .7; z-index: 2; }
+body.embed #panel:not([hidden]) ~ .raw { display: none; }  /* details replace the materials while open */
+@media (max-width: 700px) {
+  body.embed .toolbar .hint { display: none; }
+  body.embed .raw { left: 12px; right: auto; bottom: 64px; width: calc(100% - 24px); }
+}
 """
 
 # The page draws the tree itself from embedded data (graph(): every recipe
@@ -308,15 +338,22 @@ const pts = new Map();
 // the same on every browser. A point (cx, cy) in the viewport stays put while zooming.
 function apply() { cv.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`; pct.textContent = Math.round(z * 100) + '%'; }
 function setZoom(nz, cx, cy) {
+  touched = true;
+  if (!(z > 0)) z = 1;                     // never stuck on a NaN zoom
   nz = Math.min(3, Math.max(0.05, nz));
   cx = cx ?? vp.clientWidth / 2; cy = cy ?? vp.clientHeight / 2;
   tx = cx - (cx - tx) * nz / z; ty = cy - (cy - ty) * nz / z; z = nz; apply();
 }
 function fit() {
+  // a hidden frame (the web app's other tab, a closed preview) has no size:
+  // 0/0 would make the zoom NaN, and every transform after it invalid (§96)
+  if (!vp.clientWidth || !vp.clientHeight || !cv.offsetWidth || !cv.offsetHeight) return;
   z = Math.min(1, vp.clientWidth / cv.offsetWidth, vp.clientHeight / cv.offsetHeight);
   tx = (vp.clientWidth - cv.offsetWidth * z) / 2; ty = 0; apply();
 }
+let touched = false;     // the user moved or zoomed: don't reset their view any more
 function firstView() {   // a phone can't show a big tree whole and readable: start readable, top centred
+  if (touched || !vp.clientWidth || !vp.clientHeight) return;
   fit();
   if (z < 0.5) { z = 0.6; tx = (vp.clientWidth - cv.offsetWidth * z) / 2; ty = 0; apply(); }
 }
@@ -324,12 +361,19 @@ document.getElementById('zi').onclick = () => setZoom(z * 1.25);
 document.getElementById('zo').onclick = () => setZoom(z / 1.25);
 document.getElementById('fit').onclick = fit;
 vp.addEventListener('wheel', e => {
-  if (!e.ctrlKey) return;                 // plain wheel scrolls; Ctrl+wheel zooms
-  e.preventDefault();
-  const r = vp.getBoundingClientRect();
-  setZoom(z * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top);
+  e.preventDefault(); touched = true;     // the tree takes the wheel, not the page around it
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vp.clientHeight : 1;   // lines / pages -> px
+  // the wheel zooms at the pointer (as the user asked, §98); dragging moves.
+  // Ctrl+wheel (a trackpad pinch) sends small steps: zoom those faster
+  const r = vp.getBoundingClientRect(), k = e.ctrlKey ? 0.01 : 0.002;   // ~1.2x per wheel notch
+  setZoom(z * Math.exp(-e.deltaY * unit * k), e.clientX - r.left, e.clientY - r.top);
 }, {passive: false});
+vp.addEventListener('dragstart', e => e.preventDefault());
+const raw = document.querySelector('.raw');
+raw.querySelector('h2').onclick = () => raw.classList.toggle('closed');
+if (document.body.classList.contains('embed') && innerWidth < 700) raw.classList.add('closed');
 vp.addEventListener('pointerdown', e => {
+  touched = true;
   pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
   if (pts.size === 1) { moved = false; start = {x: e.clientX, y: e.clientY}; }
   else moved = true;                       // a second finger: a pinch, never a tap
@@ -359,7 +403,7 @@ function tap(x, y) {                       // what is under the finger: a toggle
   if (tog) { const k = tog.dataset.toggle; collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k); draw(); return; }
   const box = t.closest('.item[data-key]');
   if (box) { const n = nodes.get(box.dataset.key); selected = {item: n.item, amount: n.amount, key: n.key}; draw();
-    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
+    if (!document.body.classList.contains('embed')) panel.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
 }
 vp.addEventListener('pointerup', e => {
   const single = pts.size === 1;
@@ -369,6 +413,11 @@ vp.addEventListener('pointerup', e => {
 });
 vp.addEventListener('pointercancel', e => { pts.delete(e.pointerId); if (!pts.size) vp.classList.remove('dragging'); });
 draw();
+// the first view needs the frame's real size: now if it is shown, else when
+// it first gets one (switching to the tree tab, opening a preview), and
+// again whenever the frame or the tree changes size, until the user moves it
+// (sprites in a hidden frame only load once it is shown, and grow the tree)
+const sizes = new ResizeObserver(firstView); sizes.observe(vp); sizes.observe(cv);
 window.addEventListener('load', firstView);
 """
 
@@ -404,13 +453,13 @@ def as_html(item, recipes, amount=1, depth=MAX_DEPTH, sprite_base="/sprites/", e
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{title} crafting tree</title>"
             f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
             f"<style>{CSS}</style></head><body{' class=embed' if embed else ''}><h1>{title}: crafting tree</h1>"
-            f"<div class='toolbar'><button id='zo' title='zoom out'>−</button><button id='fit'>Fit</button>"
+            f"<div class='toolbar float'><button id='zo' title='zoom out'>−</button><button id='fit'>Fit</button>"
             f"<button id='zi' title='zoom in'>+</button><span id='pct'></span>"
             f"<button id='reset' title='forget what you have, open all branches, first recipes'>Reset</button>"
-            f"<span class='hint'>drag to move · pinch / Ctrl+wheel to zoom · tap an item for details</span></div>"
+            f"<span class='hint'>drag to move · scroll or pinch to zoom · tap an item for details</span></div>"
             f"<div id='viewport'><div id='canvas'></div></div>"
-            f"<div id='panel' hidden></div>"
-            f"<div class='raw'><h2>Raw materials still needed</h2><div id='rawlist'></div></div>"
+            f"<div id='panel' class='float' hidden></div>"
+            f"<div class='raw float'><h2>Raw materials still needed</h2><div id='rawlist'></div></div>"
             f"<div class='credit'>Recipes and sprites: Terraria Wiki (terraria.wiki.gg), CC BY-NC-SA 4.0; "
             f"game art © Re-Logic.</div>"
             f"<script type='application/json' id='data'>{blob}</script>"

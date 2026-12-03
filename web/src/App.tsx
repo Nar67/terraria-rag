@@ -48,7 +48,7 @@ export default function App() {
   const modelDown = status !== null && (status instanceof Error || !status.model_server.ok)
 
   return (
-    <div className="app">
+    <div className={tab === 'tree' ? 'app app-tree' : 'app'}>
       <header className="top">
         <a className="brand" href="/" onClick={e => { e.preventDefault(); go('ask') }}>
           <img src="/zenith.png" alt="" className="sprite" />
@@ -78,7 +78,7 @@ export default function App() {
         </div>
       </main>
 
-      <footer>
+      <footer hidden={tab === 'tree'}>
         Answers from the <a href="https://terraria.wiki.gg" target="_blank" rel="noreferrer">Terraria Wiki</a> with
         a local model · wiki content CC BY-NC-SA 4.0 · game art © Re-Logic
       </footer>

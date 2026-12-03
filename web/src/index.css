@@ -250,11 +250,24 @@ h4 { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color:
 .compare th, .compare td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
 .compare td.shared { background: rgba(95, 209, 107, .12); }
 
-/* ---------- crafting tree ---------- */
-.tree-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .8rem; }
-.tree-head h2 { font-size: 1.35rem; }
-.tree-controls { display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; align-items: end; margin-bottom: .9rem; }
-.tree-controls .grow { flex: 1; min-width: 240px; }
+/* ---------- crafting tree: the whole window ---------- */
+.app.app-tree { max-width: none; height: 100vh; padding: 0; display: flex; flex-direction: column; }
+.app-tree .top { padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); background: rgba(6, 10, 28, .85); }
+.app-tree main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.app-tree main > div:not([hidden]) { flex: 1; min-height: 0; }
+.tree { height: 100%; display: flex; flex-direction: column; }
+.tree-bar {
+  display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; align-items: center; padding: .6rem 1.25rem;
+  background: rgba(10, 16, 46, .9); border-bottom: 1px solid var(--line);
+}
+.tree-bar .grow { flex: 1; min-width: 220px; max-width: 520px; }
+.tree-bar .field.inline { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+.tree-bar .field-label { gap: .35rem; white-space: nowrap; }
+.tree-bar .field.inline > input[type='range'] { width: 7rem; }
+.tree-bar .field.inline > input[type='number'] { width: 5.5rem; height: 2.3rem; }
+.tree-bar .link-btn { margin-left: auto; }
+.tree > .tree-frame { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; }
+.tree > .card { margin: .8rem 1.25rem; }
 .search-box {
   display: flex; align-items: center; gap: .5rem; padding: 0 .9rem; height: 2.6rem; border-radius: 999px;
   background: var(--inset); border: 1px solid var(--line-strong); color: var(--faint);
@@ -276,6 +289,12 @@ footer a { color: var(--muted); }
 
 /* ---------- phones ---------- */
 @media (max-width: 600px) {
+  .tree-bar { padding: .5rem .9rem; gap: .5rem .8rem; }
+  .tree-bar .grow { min-width: 100%; }
+  .tree-bar .field.inline { gap: .4rem; }
+  .tree-bar .field.inline > input[type='range'] { width: 4.5rem; }
+  .tree-bar .field.inline > input[type='number'] { width: 4rem; height: 2.1rem; }
+  .tree-bar .field-label { font-size: .8rem; }
   .app { padding: .75rem .9rem 8rem; }
   .top { flex-wrap: wrap; padding-bottom: 1rem; }
   .brand span { font-size: .62rem; }

@@ -32,11 +32,7 @@ export function TreeView({ item, onPick }: { item: string | null; onPick: (item:
 
   return (
     <div className="tree">
-      <div className="tree-head">
-        <h2>{shown}</h2>
-        <a href={wiki} target="_blank" rel="noreferrer" className="link-btn">Wiki page <Icon name="external" size={14} /></a>
-      </div>
-      <div className="tree-controls">
+      <div className="tree-bar">
         <label className="search-box grow">
           <Icon name="search" />
           <input list="craftable" value={text} aria-label="Item" placeholder="Search 2,800 craftable items"
@@ -56,12 +52,11 @@ export function TreeView({ item, onPick }: { item: string | null; onPick: (item:
           <input type="number" min={1} max={9999} value={amount}
                  onChange={e => setAmount(Math.min(9999, Math.max(1, Number(e.target.value) || 1)))} />
         </label>
+        <a href={wiki} target="_blank" rel="noreferrer" className="link-btn">Wiki <Icon name="external" size={14} /></a>
       </div>
       {items instanceof Error && <div className="card error">Item list not available: {items.message}</div>}
       {Array.isArray(items) && items.length === 0 && <div className="card error">No recipe data in this index (facts.json).</div>}
       <TreeFrame item={shown} amount={amount} depth={depth} />
-      <small className="note">Where an item has alternatives (Corruption / Crimson) the first recipe is shown; tap an item to switch
-        or to mark it as one you already have.</small>
     </div>
   )
 }
