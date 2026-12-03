@@ -66,7 +66,8 @@ from llm import LLM_URL, explain, generate, make_client, pick_model
 from pipeline import build_messages, prepare
 from signals import answer_signals, closest_pages
 import trees
-from trees import MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_recipes, raw_materials
+from trees import (MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_obtained,
+                   load_recipes, load_shops, raw_materials)
 
 WEB_DIST = Path(__file__).resolve().parent / "web" / "dist"
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
@@ -242,8 +243,10 @@ def load():
         state["client"] = make_client()
         try:
             state["recipes"] = load_recipes()
+            state["drops"] = load_obtained()
+            state["shops"] = load_shops()
         except FileNotFoundError:  # an index without facts.json: no crafting trees
-            state["recipes"] = None
+            state["recipes"] = state["drops"] = state["shops"] = None
     return state
 
 
@@ -445,14 +448,15 @@ def tree(item: str, amount: int = Query(1, ge=1, le=9999), depth: int = Query(MA
          format: Literal["json", "html"] = "json", embed: bool = False):
     """An item's crafting tree from the wiki's recipe tables (trees.py), down to
     raw materials; format=html is the drawn page the web app's tree tab shows."""
-    recipes = load().get("recipes")
+    s = load()
+    recipes = s.get("recipes")
     if not recipes:
         raise HTTPException(404, "no recipe data in this index (facts.json)")
     name = find_item(item, recipes)
     if not crafting_recipes(name, recipes):
         raise HTTPException(404, f"no crafting recipe for {item!r}")
     if format == "html":
-        return HTMLResponse(as_html(name, recipes, amount, depth, embed=embed), headers={"Content-Security-Policy": TREE_CSP})
+        return HTMLResponse(as_html(name, recipes, amount, depth, embed=embed, drops=s.get("drops"), shops=s.get("shops")), headers={"Content-Security-Policy": TREE_CSP})
     node = build(name, recipes, amount, depth)
     return TreeResponse(item=name, tree=node, raw_materials=raw_materials(node))
 

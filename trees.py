@@ -50,6 +50,112 @@ def load_recipes(path=FACTS):
     return by_result
 
 
+def _percent(rate):
+    """A rate text as a percentage: "25%", "1/7 (14.29%)" -> 14.29, "1/4" -> 25."""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*%", rate)
+    if m:
+        return float(m[1])
+    m = re.search(r"(\d+)\s*/\s*(\d+)", rate)
+    return 100 * int(m[1]) / int(m[2]) if m and int(m[2]) else 0.0
+
+
+def _no_platform(rate):
+    """A rate without its platform note: "25% (Desktop, Console and Mobile versions)" -> "25%"."""
+    return re.sub(r"\s*\([^()]*versions?\)", "", rate or "").strip(" /")
+
+
+def _rate_value(entry):
+    """The highest chance of an entry over the difficulties (for sorting)."""
+    return max((_percent(v) for v in entry["rate"].values()), default=0.0)
+
+
+def load_drops(path=FACTS):
+    """item -> who drops it, likeliest first: [{"source", "url", "rate":
+    {difficulty: "25%"}, "quantity", "bag", "condition"}]. One entry per
+    source and kind (the kill, or its Treasure Bag): the first row the wiki
+    lists, which is the current version's. Platform notes are cut from rates.
+    The link is the source's own page (facts give bosses their guide page)."""
+    out = defaultdict(dict)
+    for npc in json.loads(Path(path).read_text(encoding="utf-8"))["npcs"]:
+        for d in npc["drops"]:
+            key = (npc["name"], bool(d["from_treasure_bag"]))
+            if key in out[d["item"]]:
+                continue
+            rate = {k: _no_platform(v) for k, v in d["rate"].items() if v}
+            out[d["item"]][key] = {"source": npc["name"], "url": f"{WIKI}/wiki/{quote(page_of(npc['name']))}", "rate": {k: v for k, v in rate.items() if v},
+                                   "quantity": d["quantity"], "bag": bool(d["from_treasure_bag"]),
+                                   "condition": d["condition"]}
+    return {item: sorted(found.values(), key=lambda e: -_rate_value(e)) for item, found in out.items()}
+
+
+def load_sources(path=FACTS):
+    """item -> where it is obtained, from its page's "Obtained from" box
+    (chests, crates, enemies, bags; facts.parse_sources), in load_drops'
+    format and order. Rows for different difficulties of one entity merge
+    into one entry; the note goes in brackets ("Gold Chest (Dungeon)")."""
+    facts = json.loads(Path(path).read_text(encoding="utf-8"))
+    out = {}
+    for item, rows in facts.get("sources", {}).items():
+        found = {}
+        for r in rows:
+            name = r["entity"] + (f" ({r['note']})" if r["note"] else "")
+            e = found.setdefault(name, {"source": name, "rate": {}, "quantity": r["quantity"], "bag": False,
+                                        "condition": None,
+                                        "url": f"{WIKI}{r['href']}" if (r["href"] or "").startswith("/wiki/")
+                                        else f"{WIKI}/wiki/{quote(page_of(r['entity']))}"})
+            for mode, rate in r["rate"].items():
+                if _no_platform(rate):
+                    e["rate"].setdefault(mode, _no_platform(rate))
+        out[item] = sorted(found.values(), key=lambda e: -_rate_value(e))
+    return out
+
+
+def load_obtained(path=FACTS):
+    """item -> where to get it: its page's "Obtained from" box when it has
+    one (the wiki's full list: chests, crates, enemies), else the enemies
+    whose drop tables list it (load_drops)."""
+    return {**load_drops(path), **load_sources(path)}
+
+
+def load_shops(path=FACTS):
+    """item -> the town NPCs that sell it: [{"seller", "url", "cost",
+    "availability", "section"}] (facts.parse_shops; section = the Traveling
+    Merchant's rarity, "Decor", ...), cheapest first."""
+    out = defaultdict(list)
+    for r in json.loads(Path(path).read_text(encoding="utf-8")).get("shops", []):
+        out[r["item"]].append({"seller": r["seller"], "url": f"{WIKI}/wiki/{quote(page_of(r['seller']))}",
+                               "cost": r["cost"], "availability": r["availability"], "section": r["section"]})
+    return {item: sorted(rows, key=lambda r: _copper(r["cost"])) for item, rows in out.items()}
+
+
+COIN = {"Platinum": 1_000_000, "Gold": 10_000, "Silver": 100, "Copper": 1}
+
+
+def _copper(cost):
+    """A price text in copper coins ("1 Gold 50 Silver" -> 15000), for sorting;
+    other prices (Defender Medals, ...) sort last."""
+    found = re.findall(r"(\d+)\s*(Platinum|Gold|Silver|Copper)", cost or "")
+    return sum(int(n) * COIN[c] for n, c in found) if found else float("inf")
+
+
+# Generic station names -> the item whose sprite stands for them; None = no sprite.
+STATION_SPRITE = {"Pre-Hardmode Anvil": "Iron Anvil", "Hardmode Anvil": "Mythril Anvil", "Altar": "Demon Altar",
+                  "Placed Bottle": "Bottle", "By Hand": None, "Water": None, "Water fountain": None, "Honey": None,
+                  "Lava": None, "Shimmer": None}
+
+
+def station_names(station):
+    """The stations a recipe's station text names, for their sprites:
+    "Iron Anvil or Lead Anvil" -> both; version notes dropped; generic
+    names mapped (STATION_SPRITE)."""
+    plain = re.sub(r"\s*\([^()]*\)", "", station or "")
+    names = [n.strip() for n in re.split(r"\s+(?:or|and)\s+|,\s*", plain) if n.strip()]
+    return [STATION_SPRITE.get(n, n) for n in names if STATION_SPRITE.get(n, n)]
+
+
+MAX_DROPS_SHOWN = 6
+
+
 def page_of(name):
     return name.replace(" ", "_")
 
@@ -171,6 +277,8 @@ img { -webkit-user-drag: none; user-select: none; }
 .item img { image-rendering: pixelated; max-height: 40px; max-width: 48px; display: block; margin: 0 auto .2rem; }
 .name { font-weight: 600; font-size: .85rem; } .amount { color: #f6d55c; font-size: .8rem; }
 .station { color: #8fd694; font-size: .7rem; margin-top: .15rem; }
+.item .station img, #panel .station img { display: inline-block; height: 16px; max-width: 24px; margin: 0 3px 0 0;
+  vertical-align: middle; image-rendering: pixelated; }
 .alt { color: #a9b2dc; font-size: .65rem; font-style: italic; }
 .raw { margin-top: 2rem; } .raw span { display: inline-block; margin: .2rem .5rem; }
 .raw img { image-rendering: pixelated; height: 20px; vertical-align: middle; margin-right: .2rem; }
@@ -197,6 +305,14 @@ img { -webkit-user-drag: none; user-select: none; }
 #panel .pick { background: none; border: 0; color: #f6d55c; font-size: 1rem; cursor: pointer; margin-right: .3rem; }
 #panel .have-toggle { display: block; margin: .3rem 0 .5rem; font-weight: 600; }
 .muted { color: #a9b2dc; font-size: .8rem; }
+#panel .dhead { font-size: .85rem; margin: .2rem 0; }
+#panel .drops { margin: .2rem 0 .6rem; padding-left: 1.1rem; }
+#panel .drops li { margin: .3rem 0; font-size: .88rem; }
+#panel .drops .rateline { font-size: .82rem; margin-left: .1rem; }
+#panel .drops .mode { color: #a9b2dc; }
+#panel .drops .rate { color: #f6d55c; font-weight: 600; }
+#panel .drops .qty { color: #a9b2dc; margin-left: .35rem; }
+#panel .drops .tag { font-size: .66rem; background: #2a3a85; border-radius: 4px; padding: .05rem .35rem; margin-left: .4rem; }
 .raw h2 { font-size: 1.1rem; }
 /* embedded in the web app (?embed=1): the tree fills the frame, everything
    else floats over it */
@@ -264,6 +380,13 @@ function totals(n, acc) {
   if (!n.children.length) acc[n.item] = (acc[n.item] || 0) + n.amount;
   n.children.forEach(c => totals(c, acc)); return acc;
 }
+// a station with its sprite(s): "[anvil] Mythril Anvil or Orichalcum Anvil"
+function stationEl(s, tag) {
+  const d = el(tag || 'div', 'station');
+  ((D.stations || {})[s] || []).forEach(u => { const i = el('img'); i.src = u; i.alt = ''; i.loading = 'lazy';
+    i.onerror = () => i.remove(); d.append(i); });
+  d.append(document.createTextNode(station(s))); return d;
+}
 function icon(item) { const u = D.items[item] && D.items[item].icon; if (!u) return null;
   const i = el('img'); i.src = u; i.alt = ''; i.loading = 'lazy'; i.onerror = () => i.remove(); return i; }
 
@@ -273,7 +396,7 @@ function drawNode(n) {
   if (selected && selected.key === n.key) box.classList.add('sel');
   const ic = icon(n.item); if (ic) box.append(ic);
   box.append(el('div', 'name', n.item), el('div', 'amount', '\\u00d7' + n.amount));
-  if (n.recipe) box.append(el('div', 'station', station(n.recipe.station)));
+  if (n.recipe) box.append(stationEl(n.recipe.station));
   const alts = (D.items[n.item] || {recipes: []}).recipes.length;
   if (alts > 1 && !have.has(n.item)) box.append(el('div', 'alt', 'recipe ' + ((choice[n.item] || 0) + 1) + ' of ' + alts));
   if (have.has(n.item)) box.append(el('div', 'alt', '\\u2713 have'));
@@ -303,17 +426,69 @@ function drawPanel() {
     try { localStorage.setItem(KEY, JSON.stringify([...have])); } catch (e) {} draw(); };
   hv.append(cb, document.createTextNode(' I have this'));
   panel.append(hv);
-  if (!it.recipes.length) panel.append(el('div', 'muted', 'Not crafted: found, dropped or bought.'));
+  if (!it.recipes.length) drawDrops(it);
+  if (it.sold && it.sold.length) drawSold(it, it.recipes.length ? 'Also sold by:' : 'Sold by:');
   it.recipes.forEach((r, i) => {
     const row = el('div', 'recipe' + ((choice[item] || 0) === i ? ' chosen' : ''));
     if (it.recipes.length > 1) { const b = el('button', 'pick', (choice[item] || 0) === i ? '\\u25cf' : '\\u25cb');
       b.title = 'use this recipe'; b.onclick = () => { choice[item] = i; draw(); }; row.append(b); }
     row.append(el('span', null, (r.made > 1 ? r.made + ' from: ' : '') + r.ingredients.map(([n, a]) => n + ' \\u00d7' + a).join(', ')));
-    row.append(el('span', 'station', '  @ ' + station(r.station)));
+    const at = stationEl(r.station, 'span'); at.prepend(document.createTextNode(' @ ')); row.append(at);
     panel.append(row);
   });
   const a = el('a', null, 'Open on the wiki \\u2197'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener';
   panel.append(a);
+}
+
+// [[label, chance]]: difficulties with the same chance share a line
+// ("Normal: 25%", "Expert/Master: 43.75%"); the same everywhere -> "All modes"
+const MODE_NAMES = {classic: 'Normal', expert: 'Expert', master: 'Master'};
+function rateLines(r) {
+  const groups = [];
+  ['classic', 'expert', 'master'].forEach(m => {
+    if (!r[m]) return;
+    const last = groups[groups.length - 1];
+    if (last && last.value === r[m]) last.modes.push(m); else groups.push({value: r[m], modes: [m]});
+  });
+  if (groups.length === 1 && groups[0].modes.length === 3) return [['All modes', groups[0].value]];
+  return groups.map(g => [g.modes.map(m => MODE_NAMES[m]).join('/'), g.value]);
+}
+function drawDrops(it) {
+  if (!it.drops || !it.drops.length) {
+    if (!it.sold || !it.sold.length)
+      panel.append(el('div', 'muted', 'The wiki lists no chest, crate, enemy or shop for it: found in the world or fished.'));
+    return;
+  }
+  panel.append(el('div', 'dhead', 'Obtained from:'));
+  const ul = el('ul', 'drops');
+  it.drops.forEach(d => {
+    const li = el('li');
+    const a = el('a', null, d.source); a.href = d.url; a.target = '_blank'; a.rel = 'noopener'; li.append(a);
+    if (d.bag) li.append(el('span', 'tag', 'Treasure Bag'));
+    if (d.quantity && d.quantity !== '1') li.append(el('span', 'qty', '\u00d7' + d.quantity));
+    rateLines(d.rate).forEach(([label, value]) => {
+      const line = el('div', 'rateline'); line.append(el('span', 'mode', label + ': '), el('span', 'rate', value));
+      li.append(line);
+    });
+    if (d.condition) li.append(el('div', 'muted', d.condition));
+    ul.append(li);
+  });
+  panel.append(ul);
+  if (it.more_drops) panel.append(el('div', 'muted', '+ ' + it.more_drops + ' more on the wiki'));
+}
+
+function drawSold(it, title) {
+  panel.append(el('div', 'dhead', title));
+  const ul = el('ul', 'drops');
+  it.sold.forEach(s => {
+    const li = el('li');
+    const a = el('a', null, s.seller); a.href = s.url; a.target = '_blank'; a.rel = 'noopener'; li.append(a);
+    if (s.section) li.append(el('span', 'tag', s.section));
+    const line = el('div', 'rateline'); line.append(el('span', 'mode', 'Cost: '), el('span', 'rate', s.cost)); li.append(line);
+    if (s.availability && s.availability !== 'Always available.') li.append(el('div', 'muted', s.availability));
+    ul.append(li);
+  });
+  panel.append(ul);
 }
 
 const nodes = new Map();  // key -> node, for taps
@@ -422,11 +597,14 @@ window.addEventListener('load', firstView);
 """
 
 
-def graph(item, recipes, depth=MAX_DEPTH, sprite_base="/sprites/"):
+def graph(item, recipes, depth=MAX_DEPTH, sprite_base="/sprites/", drops=None, shops=None):
     """Every item reachable from `item` through crafting recipes, alternatives
     included, down to `depth` levels: {name: {"icon", "url", "recipes":
     [{"station", "made", "ingredients": [[name, amount], ...]}]}}. The page
-    builds the tree from this, whichever recipes the user picks."""
+    builds the tree from this, whichever recipes the user picks. Items nobody
+    crafts also get "drops" (load_obtained: where to get them, at most
+    MAX_DROPS_SHOWN) and "more_drops" (how many sources were left out); any
+    item a town NPC sells gets "sold" (load_shops)."""
     items, frontier = {}, [(item, 0)]
     while frontier:
         name, level = frontier.pop()
@@ -437,17 +615,26 @@ def graph(item, recipes, depth=MAX_DEPTH, sprite_base="/sprites/"):
                        "recipes": [{"station": r["station"], "made": to_int(r["amount"]) or 1,
                                     "ingredients": [[i["item"], to_int(i["amount"]) or 1] for i in r["ingredients"]]}
                                    for r in options]}
+        if drops and not options and not crafting_recipes(name, recipes) and drops.get(name):
+            items[name]["drops"] = drops[name][:MAX_DROPS_SHOWN]
+            items[name]["more_drops"] = max(0, len(drops[name]) - MAX_DROPS_SHOWN)
+        if shops and shops.get(name):
+            items[name]["sold"] = shops[name][:MAX_DROPS_SHOWN]
         frontier += [(i["item"], level + 1) for r in options for i in r["ingredients"]]
     return items
 
 
-def as_html(item, recipes, amount=1, depth=MAX_DEPTH, sprite_base="/sprites/", embed=False):
+def as_html(item, recipes, amount=1, depth=MAX_DEPTH, sprite_base="/sprites/", embed=False, drops=None, shops=None):
     """A standalone page: the tree drawn top-down like the wiki's crafting
     trees, interactive (see SCRIPT), with the raw materials still needed.
     sprite_base: where the page finds index/sprites/ (the API serves it at
     /sprites/; a file in trees/ uses a relative path). embed: no page title
-    (the web app shows its own)."""
-    data = {"root": item, "amount": amount, "depth": depth, "items": graph(item, recipes, depth, sprite_base)}
+    (the web app shows its own). drops: load_obtained(), for "obtained from"
+    in the details of items nobody crafts; shops: load_shops(), "sold by"."""
+    items = graph(item, recipes, depth, sprite_base, drops, shops)
+    used = {r["station"] for it in items.values() for r in it["recipes"]}
+    stations = {st: [u for n in station_names(st)[:2] if (u := icon_url(n, sprite_base))] for st in used}
+    data = {"root": item, "amount": amount, "depth": depth, "items": items, "stations": stations}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")  # can't end the <script> early
     title = html.escape(item)
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{title} crafting tree</title>"
@@ -540,7 +727,8 @@ def main():
         out = args.out or OUT_DIR / f"{page_of(item).replace('/', '_')}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         base = Path(os.path.relpath(SPRITES_DIR, out.resolve().parent)).as_posix() + "/"
-        out.write_text(as_html(item, recipes, args.amount, args.depth, base), encoding="utf-8")
+        out.write_text(as_html(item, recipes, args.amount, args.depth, base, drops=load_obtained(), shops=load_shops()),
+                       encoding="utf-8")
         print(f"\nwrote {out}")
 
 

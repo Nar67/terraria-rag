@@ -18,15 +18,17 @@ import logging
 
 from config import add_logging_args, setup_logging
 from download import Blocked, Fetcher
-from trees import SPRITES_DIR, load_recipes, sprite_file, wiki_icon_url
+from trees import SPRITES_DIR, load_recipes, sprite_file, station_names, wiki_icon_url
 
 log = logging.getLogger("rag.sprites")
 MISSING = SPRITES_DIR / "missing.txt"
 
 
 def wanted_items(recipes):
-    """Every item a tree can show: recipe results and their ingredients."""
+    """Every item a tree can show: recipe results, their ingredients, and the
+    crafting stations (for their sprites next to the station's name)."""
     names = set(recipes) | {i["item"] for rs in recipes.values() for r in rs for i in r["ingredients"]}
+    names |= {n for rs in recipes.values() for r in rs for n in station_names(r["station"])}
     return sorted(n for n in names if n)
 
 

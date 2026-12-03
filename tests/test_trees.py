@@ -103,6 +103,78 @@ def test_sprites_todo_skips_saved_and_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(sprites, "sprite_file", lambda i: urls[i] and urls[i].rsplit("/", 1)[1])
     (tmp_path / "Bar.png").write_bytes(b"png")
     assert sprites.wanted_items({"Sword": RECIPES["Sword"], "Bar": [recipe("Bar", [("Ore", 3)])]}) == \
-        ["Bar", "Gem", "Ore", "Sword"]
+        ["Anvil", "Bar", "Gem", "Ore", "Sword", "Work Bench"]   # stations too, for their sprites
     assert sprites.todo(["Sword", "Bar", "Ore", "Gem", "Gel"], {"Gem.png"}) == [
         ("Ore.png", "https://w/images/Ore.png"), ("Sword.png", "https://w/images/Sword.png")]
+
+
+def test_drops_say_who_drops_an_uncrafted_item(tmp_path):
+    import json
+    from trees import graph, load_drops
+    facts = tmp_path / "facts.json"
+    row = lambda item, rate, bag=False, q="1": {"item": item, "quantity": q, "condition": None, "rate": rate,
+                                               "group": None, "from_treasure_bag": bag}
+    facts.write_text(json.dumps({"npcs": [
+        {"name": "Mothron", "url": "https://w/Guide:Solar_Eclipse", "drops": [
+            row("Ore", {"classic": "25% (Desktop, Console and Mobile versions)", "expert": "43.75%"}),
+            row("Ore", {"classic": "50%"}),                        # an older version's row: dropped
+            row("Ore", {"expert": "100%"}, bag=True, q="2-3")]},   # its Treasure Bag: kept, marked
+        {"name": "Demon Eye", "url": "u", "drops": [row("Ore", {"classic": "33%"}), row("Gem", {"classic": "5%"})]},
+    ]}))
+    drops = load_drops(facts)
+    assert [(d["source"], d["bag"], d["rate"].get("classic")) for d in drops["Ore"]] == [
+        ("Mothron", True, None), ("Mothron", False, "25%"), ("Demon Eye", False, "33%")]   # best chance first (43.75 > 33)
+    assert drops["Ore"][1]["rate"] == {"classic": "25%", "expert": "43.75%"}             # platform note cut
+    assert drops["Ore"][1]["url"].endswith("/wiki/Mothron")                               # its own page
+    items = graph("Sword", RECIPES, drops=drops)
+    assert items["Ore"]["drops"][0]["source"] == "Mothron" and items["Ore"]["more_drops"] == 0
+    assert "drops" not in items["Bar"]                     # crafted: its recipe says how to get it
+    assert "drops" not in items["Gem"] or items["Gem"]["drops"][0]["rate"] == {"classic": "5%"}
+
+
+def test_rate_percent_and_station_names():
+    from trees import _percent, station_names
+    assert _percent("1/7 (14.29%)") == 14.29 and _percent("25%") == 25 and _percent("1/4") == 25 and _percent("?") == 0
+    assert station_names("Iron Anvil or Lead Anvil") == ["Iron Anvil", "Lead Anvil"]
+    assert station_names("Heavy Assembler (Desktop, Console and Mobile versions) and Ecto Mist") == ["Heavy Assembler", "Ecto Mist"]
+    assert station_names("Pre-Hardmode Anvil") == ["Iron Anvil"] and station_names("By Hand") == []
+
+
+def test_obtained_prefers_the_items_own_page(tmp_path):
+    import json
+    from trees import load_obtained
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps({
+        "npcs": [{"name": "Demon Eye", "url": "u", "drops": [
+            {"item": "Lens", "quantity": "1", "condition": None, "rate": {"classic": "33%"}, "group": None,
+             "from_treasure_bag": False},
+            {"item": "Muramasa", "quantity": "1", "condition": None, "rate": {"classic": "1%"}, "group": None,
+             "from_treasure_bag": False}]}],
+        "sources": {"Muramasa": [
+            {"entity": "Golden Lock Box", "note": None, "href": "/wiki/Golden_Lock_Box", "quantity": "1",
+             "rate": {"classic": "1/8 (12.5%)"}},
+            {"entity": "Gold Chest", "note": "Dungeon", "href": "/wiki/Gold_Chest", "quantity": "1",
+             "rate": {"classic": "1/7 (14.29%)", "expert": "1/7 (14.29%)"}},
+            {"entity": "Gold Chest", "note": "Dungeon", "href": "/wiki/Gold_Chest", "quantity": "1",
+             "rate": {"master": "1/5 (20%) (Desktop, Console and Mobile versions)"}}]}}))
+    found = load_obtained(facts)
+    assert [e["source"] for e in found["Lens"]] == ["Demon Eye"]                      # no page box: enemy drops
+    assert [e["source"] for e in found["Muramasa"]] == ["Gold Chest (Dungeon)", "Golden Lock Box"]  # the page wins
+    assert found["Muramasa"][0]["rate"] == {"classic": "1/7 (14.29%)", "expert": "1/7 (14.29%)", "master": "1/5 (20%)"}
+    assert found["Muramasa"][0]["url"].endswith("/wiki/Gold_Chest")
+
+
+
+def test_shops_cheapest_first_and_on_any_item(tmp_path):
+    import json
+    from trees import _copper, graph, load_shops
+    facts = tmp_path / "facts.json"
+    row = lambda item, seller, cost: {"item": item, "seller": seller, "cost": cost, "availability": None, "section": None}
+    facts.write_text(json.dumps({"shops": [row("Torch", "Merchant", "1 Silver 50 Copper"), row("Torch", "Wizard", "1 Gold"),
+                                           row("Torch", "Tax Collector", "3 Defender Medals"), row("Gem", "Merchant", "25 Silver")]}))
+    shops = load_shops(facts)
+    assert [s["seller"] for s in shops["Torch"]] == ["Merchant", "Wizard", "Tax Collector"]   # medals sort last
+    assert _copper("1 Platinum 2 Gold") == 1_020_000
+    items = graph("Torch", {**RECIPES}, shops=shops)
+    assert items["Torch"]["sold"][0]["url"].endswith("/wiki/Merchant")   # crafted and sold: "Also sold by"
+    assert graph("Sword", RECIPES, shops=shops)["Gem"]["sold"][0]["cost"] == "25 Silver"   # not crafted: "Sold by"
