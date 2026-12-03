@@ -359,3 +359,44 @@ def test_drops_questions_keep_the_full_format(book):
     assert "(per difficulty)" in text and "chance per difficulty" not in text
     prog = {s["id"]: s["text"] for s in book.for_question("What happens after I beat King Slime?")}["facts:drops:King Slime"]
     assert "chance per difficulty" in prog
+
+
+OBTAINED = """<div class="drop infobox modesbox"><div class="title"><img alt="Obtained from"> Obtained from</div>
+<table class="drop-noncustom"><tbody>
+<tr><th>Entity</th><th>Qty.</th><th>Rate</th></tr>
+<tr><td><s><span class="eil">Gold Chest (Dungeon)</span></s><span class="i entity-img"><a href="/wiki/Gold_Chest" title="Gold Chest"><img alt="Gold Chest"></a>
+  <span><span><a href="/wiki/Gold_Chest" title="Gold Chest">Gold Chest<br><span class="note-text">(Dungeon)</span></a></span></span></span></td>
+  <td>1</td><td><span class="chance">1/7 (14.29%)</span></td></tr>
+<tr><td><span class="i entity-img"><span><span><a href="/wiki/Slimes" title="Slimes">Hell Slime</a></span></span></span></td>
+  <td>3–13</td><td><span class="m-normal">25%</span><span class="m-expert-master">43.75%</span></td></tr>
+<tr class="m-master"><td><span class="i entity-img"><a href="/wiki/Bag" title="Bag">Treasure Bag</a></span></td><td>1</td><td>100%</td></tr>
+</tbody></table>
+<table><tr><th>Entity</th><th>Special drop</th><th>Rate</th></tr>
+<tr><td><span class="i entity-img"><a href="/wiki/Sand_Sharks" title="Sand Sharks">Bone Biter</a></span></td><td>Shark Fin</td><td>12.5%</td></tr></table>
+</div>"""
+
+
+def test_parse_obtained_from_box():
+    rows = parse_page(f"<html><body>{OBTAINED}</body></html>", "Muramasa")["sources"]
+    assert [(r["entity"], r["note"], r["href"], r["quantity"]) for r in rows] == [
+        ("Gold Chest", "Dungeon", "/wiki/Gold_Chest", "1"),   # the visible name, its note apart
+        ("Hell Slime", None, "/wiki/Slimes", "3–13"),          # not the link title ("Slimes")
+        ("Treasure Bag", None, "/wiki/Bag", "1"),
+        ("Bone Biter", None, "/wiki/Sand_Sharks", None)]       # "Special drop" table: no quantity
+    assert rows[0]["rate"] == {m: "1/7 (14.29%)" for m in MODES}
+    assert rows[1]["rate"] == {"classic": "25%", "expert": "43.75%", "master": "43.75%"}
+    assert rows[2]["rate"] == {"master": "100%"}               # a Master-only row
+
+
+
+def test_parse_shops():
+    html = """<h2>Items sold <span>[ edit ]</span></h2><table class="terraria"><tr><th>Item</th><th>Cost</th><th>Availability</th></tr>
+    <tr><td><span class="i"><a href="/wiki/Rocket_Boots" title="Rocket Boots">Rocket Boots</a></span></td>
+        <td><span class="coin"><span class="gc">5<span class="t"> Gold</span></span></span></td><td>Always available.</td></tr></table>
+    <h3>Rare</h3><table><tr><th>Item</th><th>Cost</th><th>Availability</th></tr>
+    <tr><td><span class="i"><a title="Katana">Katana</a></span></td><td>4 Gold</td><td>\u200c</td></tr></table>
+    <table><tr><th>Name</th><th>Cost</th></tr><tr><td>not a shop</td><td>1</td></tr></table>"""
+    rows = parse_page(f"<html><body>{html}</body></html>", "Goblin_Tinkerer")["shops"]
+    assert rows == [
+        {"item": "Rocket Boots", "seller": "Goblin Tinkerer", "cost": "5 Gold", "availability": "Always available.", "section": None},
+        {"item": "Katana", "seller": "Goblin Tinkerer", "cost": "4 Gold", "availability": None, "section": "Rare"}]

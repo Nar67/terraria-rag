@@ -240,11 +240,89 @@ def parse_recipes(soup, page):
     return recipes
 
 
+def parse_sources(soup):
+    """What an item page's "Obtained from" box lists (chests, crates,
+    enemies, bags, with their chance): [{"entity", "note", "href", "quantity",
+    "rate"}]. "note" is the entity's qualifier ("Dungeon" for a Gold Chest),
+    "rate" {mode: chance} for the difficulties the row is for (a row's mode
+    class, else all three), "quantity" None in "Special drop" tables (§98)."""
+    rows = []
+    for box in soup.select("div.drop.infobox"):
+        title = box.select_one(".title")
+        if title is None or "Obtained from" not in text(title):
+            continue
+        for table in box.select("table"):
+            head = [text(th) for th in table.select("tr th")]
+            if not head or head[0] != "Entity":
+                continue
+            qty_col = next((i for i, h in enumerate(head) if h.startswith("Qty")), None)
+            for tr in table.select("tr"):
+                cells = tr.find_all("td", recursive=False)
+                if len(cells) < len(head):
+                    continue
+                row_modes = modes_of(tr.get("class")) or set(MODES)
+                # the visible name: a link's title can be a group page
+                # ("Slimes" for Hell Slime, "Sand Sharks" for Bone Biter)
+                shown = cells[0].select_one("span.entity-img") or cells[0]
+                named = [a for a in shown.select("a") if text(a) and not a.find_parent(class_=NOTES)]
+                link = named[-1] if named else None
+                note = shown.select_one(".note-text")
+                if link is not None:
+                    name = BeautifulSoup(str(link), "lxml")
+                    for n in name.select(".note-text"):
+                        n.decompose()
+                    entity = text(name)
+                else:
+                    entity = link_name(cells[0])
+                rows.append({
+                    "entity": entity,
+                    "note": text(note).strip("() ") or None if note else None,
+                    "href": link.get("href") if link else None,
+                    "quantity": text(cells[qty_col]) if qty_col is not None else None,
+                    # {mode: rate}: a cell can hold one value per difficulty
+                    "rate": {m: v for m, v in mode_values(cells[-1]).items() if m in row_modes},
+                })
+    return rows
+
+
+SHOP_HEADINGS = {"Items sold", "Shop"}  # the plain shop; other headings are kept ("Rare", "Decor")
+
+
+def parse_shops(soup, page):
+    """A town NPC page's shop tables (Item | Cost | Availability, under
+    "Items sold" or the Traveling Merchant's rarity sections): [{"item",
+    "seller", "cost", "availability", "section"}] (DEVLOG §99)."""
+    rows = []
+    for table in soup.select("table"):
+        first = table.select_one("tr")
+        head = [text(th) for th in first.find_all("th")] if first else []
+        if head[:2] != ["Item", "Cost"]:
+            continue
+        heading = table.find_previous(["h2", "h3", "h4"])
+        section = re.sub(r"\s*\[\s*edit\s*\]", "", text(heading)) if heading else ""
+        for tr in table.select("tr")[1:]:
+            cells = tr.find_all("td", recursive=False)
+            if len(cells) < 2:
+                continue
+            rows.append({"item": link_name(cells[0]), "seller": page_item(page), "cost": text(cells[1]),
+                         # empty cells hold a zero-width non-joiner
+                         "availability": (text(cells[2]).strip("\u200b\u200c\u200d ") or None) if len(cells) > 2 else None,
+                         "section": None if section in SHOP_HEADINGS else section or None})
+    return rows
+
+
+def page_item(page):
+    """The item a page is about: its title ("Night%27s_Edge" -> "Night's Edge")."""
+    from urllib.parse import unquote
+    return unquote(page).replace("_", " ")
+
+
 def parse_page(html, page):
     soup = BeautifulSoup(html, "lxml")
     for sup in soup.select("sup.reference"):  # [1] footnote markers
         sup.decompose()
-    return {"npcs": parse_npcs(soup, page), "recipes": parse_recipes(soup, page)}
+    return {"npcs": parse_npcs(soup, page), "recipes": parse_recipes(soup, page), "sources": parse_sources(soup),
+            "shops": parse_shops(soup, page)}
 
 
 # Conditions (phase 3): what makes something spawn, appear, move in or start.
@@ -356,12 +434,15 @@ def build(out=None):
     files = sorted(HTML_DIR.glob("*.html.gz"))
     if not files:
         sys.exit(f"no saved HTML in {HTML_DIR} (download.py --keep-html)")
-    facts, recipes = {"npcs": []}, {}
+    facts, recipes = {"npcs": [], "sources": {}, "shops": []}, {}
     seen = Counter()
     for n, path in enumerate(files, 1):
         page = path.name.removesuffix(".html.gz")
         parsed = parse_page(gzip.open(path, "rt", encoding="utf-8", errors="replace").read(), page)
         facts["npcs"] += parsed["npcs"]
+        if parsed["sources"]:
+            facts["sources"][page_item(page)] = parsed["sources"]
+        facts["shops"] += parsed["shops"]
         for r in parsed["recipes"]:
             # A recipe is listed on its result's page, on each ingredient's
             # "used in" table and on station pages: keep one copy, preferring
@@ -375,6 +456,8 @@ def build(out=None):
         seen["pages with drops"] += any(n_["drops"] for n_ in parsed["npcs"])
         seen["pages with stats"] += any(n_["stats"] for n_ in parsed["npcs"])
         seen["pages with recipes"] += bool(parsed["recipes"])
+        seen["pages with 'Obtained from'"] += bool(parsed["sources"])
+        seen["pages with a shop"] += bool(parsed["shops"])
         if n % 500 == 0:
             log.info(f"{n}/{len(files)} pages")
     facts["recipes"] = list(recipes.values())
