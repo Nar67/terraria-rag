@@ -191,3 +191,19 @@ def test_for_model(fast, think, lookup):
     assert got is lookup
     # a lookup drops King Slime's own infobox chunk, which repeats the fact source
     assert [r["id"] for r in sources] == (["facts:drops:King Slime", "Slimes#1"] if lookup else [r["id"] for r in results])
+
+
+def test_a_callback_that_gives_up_closes_the_model_stream(monkeypatch):
+    """The API's streamed answer raises from a callback once its client is
+    gone (§93): the model server's stream must be closed so it stops too."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: True)
+    stream = FakeStream([], ["one ", "two ", "three"])
+    seen = []
+
+    def on_answer(text):
+        seen.append(text)
+        raise KeyboardInterrupt  # any exception, even a BaseException
+
+    with pytest.raises(KeyboardInterrupt):
+        llm.generate(fake_client(stream), "m", [], False, on_answer=on_answer)
+    assert stream.closed and seen == ["one "]

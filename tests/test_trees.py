@@ -78,3 +78,31 @@ def test_item_id_names():
     from trees import item_id_names
     text = "Item IDs > ID list\nID | Name | Internal name\n463 | Chest Statue | ChestStatue\n6171 | Bejeweled Staff (unobtainable) | B\n"
     assert item_id_names([text]) == {"Chest Statue", "Bejeweled Staff"}
+
+
+def test_icons_point_at_saved_sprites_only(tmp_path, monkeypatch):
+    import trees
+    monkeypatch.setattr(trees, "SPRITES_DIR", tmp_path)
+    monkeypatch.setattr(trees, "_ICONS", {"Soul of Fright": "https://w/images/Soul_of_Fright.gif",
+                                          "Night's Edge": "https://w/images/Night%27s_Edge.png",
+                                          "Any Wood": None})
+    (tmp_path / "Night's_Edge.png").write_bytes(b"png")
+    assert trees.sprite_file("Night's Edge") == "Night's_Edge.png"          # %-encoding undone
+    assert trees.icon_url("Night's Edge") == "/sprites/Night%27s_Edge.png"
+    assert trees.icon_url("Night's Edge", "../index/sprites/") == "../index/sprites/Night%27s_Edge.png"
+    assert trees.icon_url("Soul of Fright") is None                         # not saved: no hotlink
+    assert trees.icon_url("Any Wood") is None and trees.sprite_file("Any Wood") is None
+
+
+def test_sprites_todo_skips_saved_and_missing(tmp_path, monkeypatch):
+    import sprites
+    monkeypatch.setattr(sprites, "SPRITES_DIR", tmp_path)
+    urls = {"Sword": "https://w/images/Sword.png", "Bar": "https://w/images/Bar.png",
+            "Ore": "https://w/images/Ore.png", "Gem": "https://w/images/Gem.png", "Gel": None}
+    monkeypatch.setattr(sprites, "wiki_icon_url", urls.get)
+    monkeypatch.setattr(sprites, "sprite_file", lambda i: urls[i] and urls[i].rsplit("/", 1)[1])
+    (tmp_path / "Bar.png").write_bytes(b"png")
+    assert sprites.wanted_items({"Sword": RECIPES["Sword"], "Bar": [recipe("Bar", [("Ore", 3)])]}) == \
+        ["Bar", "Gem", "Ore", "Sword"]
+    assert sprites.todo(["Sword", "Bar", "Ore", "Gem", "Gel"], {"Gem.png"}) == [
+        ("Ore.png", "https://w/images/Ore.png"), ("Sword.png", "https://w/images/Sword.png")]

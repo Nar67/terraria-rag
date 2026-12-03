@@ -17,43 +17,139 @@ Endpoints:
 - POST /v1/search     the sources only, no model (compare search modes)
 - GET  /v1/tree/{item} an item's crafting tree down to raw materials (JSON,
                       or ?format=html for the drawn page; trees.py)
+- GET  /v1/items     every item with a crafting tree (names, sorted)
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
 - GET  /v1/health     index build and whether the model server answers
-Interactive docs (OpenAPI) at /docs.
+Interactive docs (OpenAPI) at /docs. The web app (web/, React) is served at /
+once built (`npm run build` in web/ writes web/dist; DEVLOG §90).
 
 The model server is the same as ask.py's (llm.py: RAG_LLM_URL, default
 Ollama), and so is the answer path (pipeline.py). One answer takes ~5 s (fast
 lookups) to ~1 min; FastAPI runs these plain `def` endpoints in a thread pool.
 Only RAG_API_MAX_PARALLEL answers (default 1) are written at once; others wait
-up to RAG_API_QUEUE_WAIT s (default 120), then get a 503 with Retry-After. A
-client that disconnects doesn't stop its answer.
+up to RAG_API_QUEUE_WAIT s (default 120), then get a 503 with Retry-After, and
+past RAG_API_MAX_QUEUE waiting (default 4) the 503 comes at once. A streamed
+answer stops when its client disconnects (/v1/ask's doesn't).
+
+Online (DEVLOG §93): RAG_PUBLIC=1 turns on per-IP limits (RAG_ASK_LIMIT,
+default 20 questions per hour; RAG_SEARCH_LIMIT, default 200 per hour; "N/S"
+= N per S seconds, "0" = off), generic error messages, a /v1/health without
+the model server's details, and no /docs. Every response gets security
+headers (CSP, nosniff, frame and referrer policy). Behind a reverse proxy,
+start uvicorn with --forwarded-allow-ips set to the proxy's address so the
+limits see the client's IP.
 """
+import base64
+import hashlib
 import json
+import logging
 import os
 import queue
 import re
 import threading
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 import openai
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import MutableHeaders
 
 from llm import LLM_URL, explain, generate, make_client, pick_model
 from pipeline import build_messages, prepare
 from signals import answer_signals, closest_pages
-from trees import MAX_DEPTH, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_recipes, raw_materials
+import trees
+from trees import MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_recipes, raw_materials
 
+WEB_DIST = Path(__file__).resolve().parent / "web" / "dist"
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
 # Answers written at once (RAG_API_MAX_PARALLEL, default 1: one local GPU) and
 # how long a request waits for a free slot (RAG_API_QUEUE_WAIT seconds).
 MAX_PARALLEL = int(os.environ.get("RAG_API_MAX_PARALLEL", "1"))
 QUEUE_WAIT = float(os.environ.get("RAG_API_QUEUE_WAIT", "120"))
 GENERATING = threading.BoundedSemaphore(MAX_PARALLEL)
+MAX_QUEUE = int(os.environ.get("RAG_API_MAX_QUEUE", "4"))  # answers waiting for a slot
+PUBLIC = os.environ.get("RAG_PUBLIC", "") not in ("", "0")
+log = logging.getLogger("rag.api")
+
+
+class RateLimit:
+    """At most `n` calls per `window` seconds per key (a client IP); n=0 = no limit."""
+
+    def __init__(self, spec, clock=time.monotonic):
+        n, _, window = spec.partition("/")
+        self.n, self.window, self.clock = int(n), float(window or 3600), clock
+        self.calls = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def wait(self, key):
+        """0 if this call is allowed (and counts it), else seconds until one is."""
+        if not self.n:
+            return 0
+        now = self.clock()
+        with self.lock:
+            if len(self.calls) > 10_000:  # forget idle clients
+                for k in [k for k, q in self.calls.items() if not q or now - q[-1] > self.window]:
+                    del self.calls[k]
+            q = self.calls[key]
+            while q and now - q[0] >= self.window:
+                q.popleft()
+            if len(q) >= self.n:
+                return self.window - (now - q[0])
+            q.append(now)
+            return 0
+
+
+ASK_LIMIT = RateLimit(os.environ.get("RAG_ASK_LIMIT", "20/3600" if PUBLIC else "0"))
+SEARCH_LIMIT = RateLimit(os.environ.get("RAG_SEARCH_LIMIT", "200/3600" if PUBLIC else "0"))
+
+
+def limit(rate, request, what):
+    wait = rate.wait(request.client.host if request.client else "?")
+    if wait:
+        raise HTTPException(429, f"too many {what}; try again in {wait / 60:.0f} min" if wait >= 90
+                            else f"too many {what}; try again in {wait:.0f} s",
+                            headers={"Retry-After": str(int(wait) + 1)})
+
+
+_waiting = 0
+_waiting_lock = threading.Lock()
+
+
+def take_slot():
+    """Wait for a free answer slot (GENERATING), or raise 503: at once if
+    MAX_QUEUE requests are already waiting, else after QUEUE_WAIT seconds."""
+    global _waiting
+    busy = HTTPException(503, f"busy: {MAX_PARALLEL} answer(s) being written; try again shortly",
+                         headers={"Retry-After": "30"})
+    with _waiting_lock:
+        if _waiting >= MAX_QUEUE:
+            raise busy
+        _waiting += 1
+    try:
+        got = GENERATING.acquire(timeout=QUEUE_WAIT)
+    finally:
+        with _waiting_lock:
+            _waiting -= 1
+    if not got:
+        raise busy
+
+
+class Cancelled(Exception):
+    """The client of a streamed answer went away."""
+
+
+def model_error(e):
+    """What a client is told about a model server error (details only when not public)."""
+    log.warning(f"model server: {explain(e) or e}")
+    return "the model server is unavailable; try again later" if PUBLIC else (explain(e) or str(e))
 
 
 class AskRequest(BaseModel):
@@ -190,26 +286,67 @@ async def lifespan(app):
 
 app = FastAPI(title="terraria-rag", version="1.0",
               description="Answers Terraria questions from the Terraria Wiki with a local model, with citations.",
-              lifespan=lifespan)
+              lifespan=lifespan, **({"docs_url": None, "redoc_url": None, "openapi_url": None} if PUBLIC else {}))
+
+
+def _sha256(text):
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+
+
+# The web app is all files from this server; nothing inline, nothing remote
+# (Vite inlines the smallest font files as data: URLs).
+CSP = ("default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+       "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+# The tree page (trees.as_html) has one inline <style> and <script>: allowed by hash only.
+TREE_CSP = (f"default-src 'none'; img-src 'self' data:; style-src {_sha256(trees.CSS)}; "
+            f"script-src {_sha256(trees.SCRIPT)}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+
+
+class SecurityHeaders:
+    """Security headers on every response (pure ASGI, so streaming and
+    disconnects pass through untouched); a response's own CSP wins. /docs
+    loads Swagger UI from a CDN, so it gets no CSP."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        docs = scope["path"].startswith(("/docs", "/redoc"))
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                h = MutableHeaders(scope=message)
+                h.setdefault("X-Content-Type-Options", "nosniff")
+                h.setdefault("Referrer-Policy", "no-referrer")
+                h.setdefault("X-Frame-Options", "SAMEORIGIN")
+                if not docs:
+                    h.setdefault("Content-Security-Policy", CSP)
+            await send(message)
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeaders)
 
 
 def _source(n, r, cited=False):
     return Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"], cited=cited)
 
 
-def answer(req, emit=lambda event, data: None):
+def answer(req, emit=lambda event, data: None, cancelled=None):
     """The /v1/ask answer. emit(event, data) is called as it is made: "search"
     for each agent search after the first, "sources" before the model writes,
-    "reasoning" and "answer" with text as it comes (used by /v1/ask/stream).
+    "reasoning" and "answer" with text as it comes (used by /v1/ask/stream);
+    it may raise Cancelled to stop the answer. `cancelled` (an Event): don't
+    start if it is set once a slot is free.
     Raises HTTPException (404 nothing found, 503 busy or model server down)."""
     s = load()
     started = time.time()
     # One local GPU: answers beyond MAX_PARALLEL wait for a slot, and past
     # QUEUE_WAIT get a 503 instead of timing out on the model server (§68).
     # The slot covers the agent's searches too: planning them uses the model.
-    if not GENERATING.acquire(timeout=QUEUE_WAIT):
-        raise HTTPException(503, f"busy: {MAX_PARALLEL} answer(s) being written; try again shortly",
-                            headers={"Retry-After": "30"})
+    take_slot()
     searches = []
 
     def on_search(query, found):
@@ -217,6 +354,8 @@ def answer(req, emit=lambda event, data: None):
         if len(searches) > 1:  # the first search is the question itself
             emit("search", {"query": query, "pages": list(dict.fromkeys(r["title"] for r in found))})
     try:
+        if cancelled is not None and cancelled.is_set():
+            raise Cancelled
         agent = None
         if req.agent:
             agent = {"client": s["client"], "planner": pick_model(s["client"], think=False), "on_search": on_search}
@@ -231,7 +370,7 @@ def answer(req, emit=lambda event, data: None):
                        on_reasoning=lambda text: emit("reasoning", {"text": text}),
                        on_answer=lambda text: emit("answer", {"text": text}))
     except openai.OpenAIError as e:
-        raise HTTPException(503, explain(e) or str(e)) from e
+        raise HTTPException(503, model_error(e)) from e
     finally:
         GENERATING.release()
     sig = answer_signals(req.question, results, out["answer"])
@@ -246,7 +385,8 @@ def answer(req, emit=lambda event, data: None):
 
 
 @app.post("/v1/ask", response_model=AskResponse)
-def ask(req: AskRequest):
+def ask(req: AskRequest, request: Request):
+    limit(ASK_LIMIT, request, "questions")
     return answer(req)
 
 
@@ -255,32 +395,45 @@ def _sse(event, data):
 
 
 @app.post("/v1/ask/stream")
-def ask_stream(req: AskRequest):
+def ask_stream(req: AskRequest, request: Request):
     """The /v1/ask answer as Server-Sent Events while it is written (see the
-    module docstring). The answer runs in a worker thread; like /v1/ask, a
-    client that disconnects doesn't stop it."""
-    events = queue.Queue()
+    module docstring). The answer runs in a worker thread, which stops at its
+    next event once the client has gone (closing the model server's stream)."""
+    limit(ASK_LIMIT, request, "questions")
+    events, cancelled = queue.Queue(), threading.Event()
+
+    def emit(event, data):
+        if cancelled.is_set():
+            raise Cancelled
+        events.put((event, data))
 
     def work():
         try:
-            events.put(("done", answer(req, lambda event, data: events.put((event, data))).model_dump()))
+            events.put(("done", answer(req, emit, cancelled).model_dump()))
+        except Cancelled:
+            log.info("client went away: answer stopped")
         except HTTPException as e:
             events.put(("error", {"status": e.status_code, "detail": e.detail}))
         except Exception as e:  # noqa: BLE001  (report it to the client instead of hanging the stream)
-            events.put(("error", {"status": 500, "detail": str(e)}))
+            log.exception("answer failed")
+            events.put(("error", {"status": 500, "detail": "internal error" if PUBLIC else str(e)}))
         events.put(None)
     threading.Thread(target=work, daemon=True).start()
 
-    def stream():
-        while (item := events.get()) is not None:
-            yield _sse(*item)
+    async def stream():
+        try:
+            while (item := await run_in_threadpool(events.get)) is not None:
+                yield _sse(*item)
+        finally:  # done, or the client disconnected
+            cancelled.set()
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/v1/search", response_model=SearchResponse)
-def search(req: SearchRequest):
+def search(req: SearchRequest, request: Request):
     """The sources /v1/ask would give the model, without asking it: cheap, for
-    comparing search modes (the dashboard's hybrid vs dense-only view)."""
+    comparing search modes (the web app's hybrid vs dense-only view)."""
+    limit(SEARCH_LIMIT, request, "searches")
     s = load()
     results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode, history=req.history)
     return SearchResponse(question=req.question, mode=req.mode, lookup=lookup,
@@ -289,9 +442,9 @@ def search(req: SearchRequest):
 
 @app.get("/v1/tree/{item:path}", response_model=TreeResponse)
 def tree(item: str, amount: int = Query(1, ge=1, le=9999), depth: int = Query(MAX_DEPTH, ge=1, le=MAX_DEPTH),
-         format: Literal["json", "html"] = "json"):
+         format: Literal["json", "html"] = "json", embed: bool = False):
     """An item's crafting tree from the wiki's recipe tables (trees.py), down to
-    raw materials; format=html is the same page as the dashboard's tree tab."""
+    raw materials; format=html is the drawn page the web app's tree tab shows."""
     recipes = load().get("recipes")
     if not recipes:
         raise HTTPException(404, "no recipe data in this index (facts.json)")
@@ -299,9 +452,20 @@ def tree(item: str, amount: int = Query(1, ge=1, le=9999), depth: int = Query(MA
     if not crafting_recipes(name, recipes):
         raise HTTPException(404, f"no crafting recipe for {item!r}")
     if format == "html":
-        return HTMLResponse(as_html(name, recipes, amount, depth))
+        return HTMLResponse(as_html(name, recipes, amount, depth, embed=embed), headers={"Content-Security-Policy": TREE_CSP})
     node = build(name, recipes, amount, depth)
     return TreeResponse(item=name, tree=node, raw_materials=raw_materials(node))
+
+
+@app.get("/v1/items", response_model=list[str])
+def items():
+    """Every item with a crafting tree (GET /v1/tree/{item}), sorted by name."""
+    s = load()
+    if not s.get("recipes"):
+        return []
+    if "craftable" not in s:
+        s["craftable"] = sorted((k for k in s["recipes"] if crafting_recipes(k, s["recipes"])), key=str.lower)
+    return s["craftable"]
 
 
 def page_list(s):
@@ -332,7 +496,18 @@ def health():
         model_server = {"url": LLM_URL, "ok": True, "models": models}
     except openai.OpenAIError as e:
         model_server = {"url": LLM_URL, "ok": False, "error": explain(e) or str(e)}
+    if PUBLIC:  # no addresses or model lists online
+        return {"status": "ok" if model_server["ok"] else "degraded", "model_server": {"ok": model_server["ok"]},
+                "index": {"chunks": s["searcher"].collection.count()}}
     return {"status": "ok" if model_server["ok"] else "degraded",
             "index": {"build": meta.get("build"), "embedding_model": meta.get("model"),
                       "chunks": s["searcher"].collection.count()},
             "model_server": model_server}
+
+
+# Item sprites for the tree pages (sprites.py saves them with the index).
+if SPRITES_DIR.is_dir():
+    app.mount("/sprites", StaticFiles(directory=SPRITES_DIR), name="sprites")
+# The web app last, so the /v1 routes and /docs come first. Only when built.
+if WEB_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")

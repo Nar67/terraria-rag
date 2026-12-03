@@ -11,3 +11,5 @@ download.log
 DEVLOG.md
 CLAUDE.md
 NEXT_STEPS.md
+web/node_modules
+web/dist

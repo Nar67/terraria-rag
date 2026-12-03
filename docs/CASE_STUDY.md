@@ -18,7 +18,7 @@ A RAG system that answers Terraria questions from the Terraria Wiki with a local
 
 The main lesson: most of the gains came from fixing data the model misread, and about half of what I tried didn't help. Both are documented below with numbers.
 
-**Try it:** with Ollama running, `uv run ask.py "What does King Slime drop?" --show-sources`, or start the API and dashboard with `docker compose up --build` (setup in the [README](../README.md)).
+**Try it:** with Ollama running, `uv run ask.py "What does King Slime drop?" --show-sources`, or start the API and web app with `docker compose up --build` (setup in the [README](../README.md)).
 
 ## Problem and constraints
 
@@ -32,7 +32,7 @@ Answer player questions ("What does King Slime drop in Expert Mode?", "What shou
 
 ![Answers come from wiki chunks plus parsed facts, on one local model](architecture.png)
 
-The wiki is processed once into chunks, a hybrid index and parsed infobox facts. Each question gets fact sources first and wiki chunks after; the same pipeline serves the CLI, a FastAPI service and a Streamlit dashboard, all runnable with Docker or Podman Compose.
+The wiki is processed once into chunks, a hybrid index and parsed infobox facts. Each question gets fact sources first and wiki chunks after; the same pipeline serves the CLI, a FastAPI service and a React web app, all runnable with Docker or Podman Compose.
 
 ## Retrieval
 

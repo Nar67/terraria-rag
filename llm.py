@@ -254,17 +254,23 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
     if budget and not can_continue:
         _warn_once("the model server isn't Ollama: no reasoning budget, only the output cap")
         budget = None
-    for event in stream:
-        if not event.choices:
-            continue
-        choice = event.choices[0]
-        cut_off = cut_off or choice.finish_reason == "length"
-        got_reasoning(getattr(choice.delta, "reasoning_content", None) or getattr(choice.delta, "reasoning", None))
-        tags.feed(choice.delta.content or "")
-        if budget and not answer and len(reasoning) >= budget:
-            over_budget = True
-            stream.close()  # stops the generation on the server
-            break
+    try:
+        for event in stream:
+            if not event.choices:
+                continue
+            choice = event.choices[0]
+            cut_off = cut_off or choice.finish_reason == "length"
+            got_reasoning(getattr(choice.delta, "reasoning_content", None) or getattr(choice.delta, "reasoning", None))
+            tags.feed(choice.delta.content or "")
+            if budget and not answer and len(reasoning) >= budget:
+                over_budget = True
+                stream.close()  # stops the generation on the server
+                break
+    except BaseException:
+        # a callback gave up (the API's client went away, §93): closing the
+        # connection stops the generation on the server too
+        stream.close()
+        raise
     tags.flush()
     if over_budget:
         cut_off = finish_after_reasoning(model, messages, "".join(reasoning), got_answer, temperature, seed)

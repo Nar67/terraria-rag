@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 import openai
@@ -196,3 +197,78 @@ def test_tree_endpoint(client):
     page = client.get("/v1/tree/Zenith", params={"format": "html"})
     assert page.headers["content-type"].startswith("text/html") and "Zenith" in page.text
     assert client.get("/v1/tree/Meowmere").status_code == 404
+
+
+def test_items_lists_the_craftable_items(client):
+    assert client.get("/v1/items").json() == []           # no recipe data
+    api.state["recipes"] = RECIPES
+    assert client.get("/v1/items").json() == ["Terra Blade", "Zenith"]   # Meowmere has no recipe
+
+
+def test_rate_limit_counts_per_key_and_window():
+    now = [0.0]
+    rate = api.RateLimit("2/60", clock=lambda: now[0])
+    assert rate.wait("a") == 0 and rate.wait("a") == 0
+    assert rate.wait("a") == 60 and rate.wait("b") == 0   # a is out, b has its own budget
+    now[0] = 30
+    assert rate.wait("a") == 30
+    now[0] = 60
+    assert rate.wait("a") == 0                             # the first call left the window
+    assert api.RateLimit("0").wait("a") == 0               # 0 = off
+
+
+def test_ask_over_the_limit_is_429(client, monkeypatch):
+    answer_with(monkeypatch, "King Slime drops the Royal Gel [1].")
+    monkeypatch.setattr(api, "ASK_LIMIT", api.RateLimit("1/3600"))
+    assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 200
+    r = client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) > 3500 and "60 min" in r.json()["detail"]
+
+
+def test_full_queue_is_503_at_once(client, monkeypatch):
+    answer_with(monkeypatch, "x")
+    monkeypatch.setattr(api, "MAX_QUEUE", 0)
+    r = client.post("/v1/ask", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 503 and r.headers["Retry-After"] == "30"
+
+
+def test_answer_stops_when_its_client_is_gone(client, monkeypatch):
+    answer_with(monkeypatch, "one two three")
+    cancelled = threading.Event()
+    seen = []
+
+    def emit(event, data):
+        seen.append(event)
+        if event == "reasoning":  # the client goes away while the model thinks
+            cancelled.set()
+            raise api.Cancelled
+
+    with pytest.raises(api.Cancelled):
+        api.answer(api.AskRequest(question="What does King Slime drop?", agent=False), emit, cancelled)
+    assert seen == ["sources", "reasoning"]
+    assert api.GENERATING.acquire(timeout=0)  # the slot was given back
+    api.GENERATING.release()
+    with pytest.raises(api.Cancelled):        # gone before a slot was free: doesn't start
+        api.answer(api.AskRequest(question="What does King Slime drop?"), cancelled=cancelled)
+
+
+def test_security_headers(client):
+    h = client.get("/v1/health").headers
+    assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "SAMEORIGIN"
+    assert "default-src 'self'" in h["Content-Security-Policy"] and "frame-ancestors 'self'" in h["Content-Security-Policy"]
+    assert "font-src 'self' data:" in h["Content-Security-Policy"]  # Vite inlines small fonts
+    api.state["recipes"] = RECIPES
+    tree = client.get("/v1/tree/Zenith", params={"format": "html"}).headers["Content-Security-Policy"]
+    assert tree == api.TREE_CSP and "script-src 'sha256-" in tree   # the page's inline script, by hash only
+
+
+def test_public_mode_hides_internals(client, monkeypatch):
+    monkeypatch.setattr(api, "PUBLIC", True)
+    body = client.get("/v1/health").json()
+    assert body == {"status": "ok", "model_server": {"ok": True}, "index": {"chunks": 3}}
+
+    def broken(*a, **kw):
+        raise openai.APIConnectionError(request=None)
+    monkeypatch.setattr(api, "generate", broken)
+    r = client.post("/v1/ask", json={"question": "What does King Slime drop?"})
+    assert r.status_code == 503 and r.json()["detail"] == "the model server is unavailable; try again later"

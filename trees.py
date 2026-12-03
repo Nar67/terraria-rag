@@ -17,7 +17,9 @@ also holds things that aren't crafting, so a recipe is skipped when it is:
 Of the rest, the first recipe listed on the result's own page is used; the
 others are counted as alternatives ("or 1 other recipe", e.g. the Crimson
 version). The HTML page shows each item with its wiki sprite, amount and
-crafting station, plus the raw materials the whole tree needs.
+crafting station, plus the raw materials the whole tree needs. Sprites come
+from index/sprites/ (sprites.py downloads them once: terraria.wiki.gg refuses
+hotlinked images, DEVLOG §91); an item without a saved sprite has none.
 """
 import argparse
 import gzip
@@ -26,13 +28,15 @@ import json
 import re
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import quote
+import os
+from urllib.parse import quote, unquote
 
 from config import HERE, INDEX_DIR
 
 HTML_DIR = HERE / "html"  # the saved wiki pages (download.py)
 FACTS = INDEX_DIR / "facts.json"
 OUT_DIR = HERE / "trees"
+SPRITES_DIR = INDEX_DIR / "sprites"  # sprites.py; the API serves it at /sprites/
 WIKI = "https://terraria.wiki.gg"
 NOT_CRAFTING = {"", "Shimmer", "Chlorophyte Extractinator"}
 MAX_DEPTH = 8
@@ -109,7 +113,7 @@ def as_text(node, prefix="", last=True, root=True):
 _ICONS = {}
 
 
-def icon_url(item):
+def wiki_icon_url(item):
     """The wiki's sprite for an item: the image on its saved page whose file
     is named after the item (.png, or .gif for animated ones such as Soul of
     Fright), else File:<Name>.png. "Any …" groups have none."""
@@ -128,53 +132,69 @@ def icon_url(item):
     return _ICONS[item]
 
 
+def sprite_file(item):
+    """The file name of an item's sprite in SPRITES_DIR ("Soul_of_Fright.gif"),
+    or None for items without one."""
+    url = wiki_icon_url(item)
+    return unquote(url.rsplit("/", 1)[1]) if url else None
+
+
+def icon_url(item, base="/sprites/"):
+    """Where the page loads an item's sprite from: `base` + its file, if
+    sprites.py saved it; else None (no sprite, rather than a hotlink the wiki
+    refuses)."""
+    name = sprite_file(item)
+    return base + quote(name) if name and (SPRITES_DIR / name).is_file() else None
+
+
 CSS = """
-body { font-family: system-ui, sans-serif; background: #1b1e2b; color: #e8e6e3; margin: .6rem; }
-h1 { font-size: 1.4rem; } a { color: #9ecbff; text-decoration: none; }
+body { font-family: system-ui, sans-serif; background: #0e1638; color: #eef0ff; margin: .6rem; }
+body.embed { margin: 0; padding: .6rem; } body.embed h1 { display: none; }
+h1 { font-size: 1.4rem; } a { color: #8fd3ff; text-decoration: none; }
 .tree, .tree ul { display: flex; justify-content: center; padding: 1.2rem 0 0; margin: 0; position: relative; }
 .tree li { list-style: none; text-align: center; position: relative; padding: 1.2rem .35rem 0; }
 /* connectors: a line up from each item, joined across siblings */
 .tree li::before, .tree li::after { content: ""; position: absolute; top: 0; width: 50%; height: 1.2rem;
-  border-top: 2px solid #5c6370; }
-.tree li::before { right: 50%; } .tree li::after { left: 50%; border-left: 2px solid #5c6370; }
+  border-top: 2px solid #3f55b0; }
+.tree li::before { right: 50%; } .tree li::after { left: 50%; border-left: 2px solid #3f55b0; }
 .tree li:only-child::before, .tree li:only-child::after { display: none; }
 .tree li:only-child { padding-top: 0; }
 .tree li:first-child::before, .tree li:last-child::after { border: 0 none; }
-.tree li:last-child::before { border-right: 2px solid #5c6370; border-radius: 0 6px 0 0; }
+.tree li:last-child::before { border-right: 2px solid #3f55b0; border-radius: 0 6px 0 0; }
 .tree li:first-child::after { border-radius: 6px 0 0 0; }
-.tree ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 1.2rem; border-left: 2px solid #5c6370; }
+.tree ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 1.2rem; border-left: 2px solid #3f55b0; }
 .tree > li { padding-top: 0; } .tree > li::before, .tree > li::after { display: none; }
-.item { display: inline-block; background: #2a2f42; border: 1px solid #4b5263; border-radius: 6px;
+.item { display: inline-block; background: #1c2a63; border: 1px solid #3f55b0; border-radius: 6px;
   padding: .4rem .6rem; min-width: 6rem; }
 .item img { image-rendering: pixelated; max-height: 40px; max-width: 48px; display: block; margin: 0 auto .2rem; }
-.name { font-weight: 600; font-size: .85rem; } .amount { color: #e5c07b; font-size: .8rem; }
-.station { color: #98c379; font-size: .7rem; margin-top: .15rem; }
-.alt { color: #abb2bf; font-size: .65rem; font-style: italic; }
+.name { font-weight: 600; font-size: .85rem; } .amount { color: #f6d55c; font-size: .8rem; }
+.station { color: #8fd694; font-size: .7rem; margin-top: .15rem; }
+.alt { color: #a9b2dc; font-size: .65rem; font-style: italic; }
 .raw { margin-top: 2rem; } .raw span { display: inline-block; margin: .2rem .5rem; }
 .raw img { image-rendering: pixelated; height: 20px; vertical-align: middle; margin-right: .2rem; }
-.credit { margin-top: 2rem; font-size: .75rem; color: #7f848e; }
+.credit { margin-top: 2rem; font-size: .75rem; color: #a9b2dc; }
 /* pan / zoom viewport: the tree keeps its natural width (nothing clipped), the viewport scrolls */
 .toolbar { display: flex; gap: .4rem; align-items: center; margin-bottom: .4rem; }
-.toolbar button { background: #2a2f42; color: #e8e6e3; border: 1px solid #4b5263; border-radius: 6px;
+.toolbar button { background: #1c2a63; color: #eef0ff; border: 1px solid #3f55b0; border-radius: 6px;
   font-size: 1rem; min-width: 2.4rem; padding: .25rem .6rem; cursor: pointer; }
-.toolbar .hint { color: #7f848e; font-size: .75rem; }
-#viewport { height: 640px; overflow: hidden; border: 1px solid #3b4048; border-radius: 8px; cursor: grab;
-  touch-action: none; user-select: none; background: #161924; position: relative; }
+.toolbar .hint { color: #a9b2dc; font-size: .75rem; }
+#viewport { height: 640px; overflow: hidden; border: 1px solid #2a3a85; border-radius: 8px; cursor: grab;
+  touch-action: none; user-select: none; background: #0a1130; position: relative; }
 #viewport.dragging { cursor: grabbing; }
 #canvas { width: max-content; padding: 1rem; position: absolute; left: 0; top: 0;
   transform-origin: 0 0; will-change: transform; }
 .item { cursor: pointer; position: relative; }
-.item.have { opacity: .45; } .item.sel { outline: 2px solid #e5c07b; }
-.toggle { display: block; margin: .25rem auto 0; background: #3b4252; color: #e8e6e3; border: 0;
+.item.have { opacity: .45; } .item.sel { outline: 2px solid #f6d55c; }
+.toggle { display: block; margin: .25rem auto 0; background: #2a3a85; color: #eef0ff; border: 0;
   border-radius: 4px; font-size: .7rem; padding: .05rem .5rem; cursor: pointer; }
-#panel { margin-top: .6rem; background: #23283a; border: 1px solid #4b5263; border-radius: 8px; padding: .6rem .8rem; }
+#panel { margin-top: .6rem; background: #16215a; border: 1px solid #3f55b0; border-radius: 8px; padding: .6rem .8rem; }
 #panel .phead { display: flex; align-items: center; gap: .4rem; margin-bottom: .4rem; }
 #panel .phead img { image-rendering: pixelated; max-height: 32px; }
-#panel .close { margin-left: auto; background: none; border: 0; color: #abb2bf; font-size: 1rem; cursor: pointer; }
+#panel .close { margin-left: auto; background: none; border: 0; color: #a9b2dc; font-size: 1rem; cursor: pointer; }
 #panel .recipe { margin: .3rem 0; font-size: .85rem; } #panel .recipe.chosen { color: #fff; }
-#panel .pick { background: none; border: 0; color: #e5c07b; font-size: 1rem; cursor: pointer; margin-right: .3rem; }
+#panel .pick { background: none; border: 0; color: #f6d55c; font-size: 1rem; cursor: pointer; margin-right: .3rem; }
 #panel .have-toggle { display: block; margin: .3rem 0 .5rem; font-weight: 600; }
-.muted { color: #7f848e; font-size: .8rem; }
+.muted { color: #a9b2dc; font-size: .8rem; }
 """
 
 # The page draws the tree itself from embedded data (graph(): every recipe
@@ -353,7 +373,7 @@ window.addEventListener('load', firstView);
 """
 
 
-def graph(item, recipes, depth=MAX_DEPTH):
+def graph(item, recipes, depth=MAX_DEPTH, sprite_base="/sprites/"):
     """Every item reachable from `item` through crafting recipes, alternatives
     included, down to `depth` levels: {name: {"icon", "url", "recipes":
     [{"station", "made", "ingredients": [[name, amount], ...]}]}}. The page
@@ -364,7 +384,7 @@ def graph(item, recipes, depth=MAX_DEPTH):
         if name in items:
             continue
         options = crafting_recipes(name, recipes) if level < depth else []
-        items[name] = {"icon": icon_url(name), "url": f"{WIKI}/wiki/{quote(page_of(name))}",
+        items[name] = {"icon": icon_url(name, sprite_base), "url": f"{WIKI}/wiki/{quote(page_of(name))}",
                        "recipes": [{"station": r["station"], "made": to_int(r["amount"]) or 1,
                                     "ingredients": [[i["item"], to_int(i["amount"]) or 1] for i in r["ingredients"]]}
                                    for r in options]}
@@ -372,15 +392,18 @@ def graph(item, recipes, depth=MAX_DEPTH):
     return items
 
 
-def as_html(item, recipes, amount=1, depth=MAX_DEPTH):
+def as_html(item, recipes, amount=1, depth=MAX_DEPTH, sprite_base="/sprites/", embed=False):
     """A standalone page: the tree drawn top-down like the wiki's crafting
-    trees, interactive (see SCRIPT), with the raw materials still needed."""
-    data = {"root": item, "amount": amount, "depth": depth, "items": graph(item, recipes, depth)}
+    trees, interactive (see SCRIPT), with the raw materials still needed.
+    sprite_base: where the page finds index/sprites/ (the API serves it at
+    /sprites/; a file in trees/ uses a relative path). embed: no page title
+    (the web app shows its own)."""
+    data = {"root": item, "amount": amount, "depth": depth, "items": graph(item, recipes, depth, sprite_base)}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")  # can't end the <script> early
     title = html.escape(item)
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{title} crafting tree</title>"
             f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-            f"<style>{CSS}</style></head><body><h1>{title}: crafting tree</h1>"
+            f"<style>{CSS}</style></head><body{' class=embed' if embed else ''}><h1>{title}: crafting tree</h1>"
             f"<div class='toolbar'><button id='zo' title='zoom out'>−</button><button id='fit'>Fit</button>"
             f"<button id='zi' title='zoom in'>+</button><span id='pct'></span>"
             f"<button id='reset' title='forget what you have, open all branches, first recipes'>Reset</button>"
@@ -467,7 +490,8 @@ def main():
     if not args.no_html:
         out = args.out or OUT_DIR / f"{page_of(item).replace('/', '_')}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(as_html(item, recipes, args.amount, args.depth), encoding="utf-8")
+        base = Path(os.path.relpath(SPRITES_DIR, out.resolve().parent)).as_posix() + "/"
+        out.write_text(as_html(item, recipes, args.amount, args.depth, base), encoding="utf-8")
         print(f"\nwrote {out}")
 
 

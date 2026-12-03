@@ -17,3 +17,7 @@ index/
 index-*/
 eval/runs/
 trees/
+
+# Web app (web/)
+web/node_modules/
+web/dist/
