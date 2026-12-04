@@ -192,8 +192,41 @@ def test_no_budget_without_ollama(monkeypatch):
     monkeypatch.setattr(llm, "finish_after_reasoning", lambda *a, **kw: pytest.fail("needs Ollama"))
     stream = FakeStream(["x"] * (llm.REASONING_BUDGET + 50), ["Answer [1]."])
     result = llm.generate(fake_client(stream), "m", [], True)
-    assert result == {"answer": "Answer [1].", "cut_off": False, "budget_forced": False}
+    assert result == {"answer": "Answer [1].", "cut_off": False, "budget_forced": False,
+                      "retried_without_reasoning": False}
     assert not stream.closed
+
+
+def test_empty_answer_after_reasoning_is_retried_without_reasoning(monkeypatch):
+    """Off Ollama, reasoning that runs to the output cap leaves no answer
+    (ftw-seed on OVH, §105): one retry without reasoning gives one."""
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: False)
+    monkeypatch.setattr(llm, "LLM_STRICT", True)
+    streams = [FakeStream(["thinking"] * 5, [], finish="length"), FakeStream([], ["Answer [1]."])]
+    requests = []
+
+    def create(**kw):
+        requests.append(kw)
+        return streams.pop(0)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    shown = []
+    result = llm.generate(client, "m", [], True, seed=42, on_answer=shown.append)
+    assert result["answer"] == "Answer [1]." and result["retried_without_reasoning"] is True
+    assert "".join(shown) == "Answer [1]."
+    assert requests[1]["reasoning_effort"] == "none" and requests[1]["seed"] == 42
+    assert requests[1]["max_tokens"] == MAX_ANSWER_TOKENS
+
+
+def test_no_retry_when_reasoning_was_off(monkeypatch):
+    monkeypatch.setattr(llm, "server_is_ollama", lambda: False)
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        return FakeStream([], [], finish="length")
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    assert llm.generate(client, "m", [], False)["retried_without_reasoning"] is False
+    assert len(calls) == 1
 
 
 class FakeSearcher:

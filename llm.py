@@ -258,7 +258,7 @@ def finish_after_reasoning(model, messages, reasoning, on_answer, temperature=No
 def generate(client, model, messages, think, temperature=None, seed=None, max_tokens=None,
              on_reasoning=lambda text: None, on_answer=lambda text: None, budget=None):
     """One answer, streamed through the callbacks; returns
-    {"answer", "cut_off", "budget_forced"}.
+    {"answer", "cut_off", "budget_forced", "retried_without_reasoning"}.
 
     think: True/False to switch reasoning on/off through the chat template,
     None to send nothing and leave it to the server. Reasoning longer than
@@ -316,7 +316,17 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
         log.info("reasoning ended without an answer; asking for the answer")
         cut_off = finish_after_reasoning(model, messages, "".join(reasoning), got_answer, temperature, seed,
                                          close=END_THINK)
-    return {"answer": "".join(answer).strip(), "cut_off": cut_off, "budget_forced": over_budget}
+    retried = False
+    if not "".join(answer).strip() and not can_continue and think is not False:
+        # Off Ollama there is no reasoning budget (§68): reasoning that runs
+        # to the output cap, or ends without an answer, leaves nothing
+        # (ftw-seed on OVH, §105). Ask once more without reasoning.
+        log.info("no answer after reasoning; asking again without reasoning")
+        retried = True
+        cut_off = generate(client, model, messages, False, seed=seed, max_tokens=None,
+                           on_answer=got_answer)["cut_off"]
+    return {"answer": "".join(answer).strip(), "cut_off": cut_off, "budget_forced": over_budget,
+            "retried_without_reasoning": retried}
 
 
 @functools.cache
