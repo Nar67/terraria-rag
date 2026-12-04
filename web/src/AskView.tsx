@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { askStream, search, type Answer, type Source } from './api'
+import { askStream, search, sendFeedback, type Answer, type Source } from './api'
 import { compareSources, linkCitations, linkItems, STATUS, treeLink } from './answer'
 import { Icon } from './Icon'
 import { useRecent, type Settings } from './settings'
@@ -179,6 +179,22 @@ export function AskView({ settings, onTree }: { settings: Settings; onTree: (ite
   )
 }
 
+/** Was this answer helpful? One click, logged against the answer's request id. */
+function Feedback({ requestId }: { requestId: string }) {
+  const [sent, setSent] = useState<'up' | 'down' | 'failed' | null>(null)
+  const rate = (rating: 'up' | 'down') =>
+    sendFeedback(requestId, rating).then(() => setSent(rating), () => setSent('failed'))
+  if (sent === 'failed') return <p className="feedback meta">Couldn't send the feedback.</p>
+  if (sent) return <p className="feedback meta">Thanks for the feedback.</p>
+  return (
+    <div className="feedback">
+      <span className="meta">Was this helpful?</span>
+      <button type="button" className="pill" onClick={() => rate('up')} aria-label="Helpful">👍</button>
+      <button type="button" className="pill" onClick={() => rate('down')} aria-label="Not helpful">👎</button>
+    </div>
+  )
+}
+
 function AnswerCard({ answer, agent, onTree, searches, reasoning }: {
   answer: Answer
   agent: boolean
@@ -214,6 +230,7 @@ function AnswerCard({ answer, agent, onTree, searches, reasoning }: {
             ))}
           </div>
         )}
+        {answer.request_id && <Feedback key={answer.request_id} requestId={answer.request_id} />}
       </article>
 
       <section className="sources-strip" aria-label="Sources">

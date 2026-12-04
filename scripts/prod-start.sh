@@ -13,6 +13,8 @@ APP_UID=10001
 find /app/index -mindepth 1 -delete
 cp -a /seed/. /app/index/
 chown -R "$APP_UID:$APP_UID" /app/index
+# the structured logs (obs.py): a volume the app user writes, kept across restarts
+mkdir -p /app/logs && chown "$APP_UID:$APP_UID" /app/logs
 
 # Behind Caddy on the compose network (nothing else can reach port 8000):
 # trust its X-Forwarded-For so the per-IP limits see the real client.

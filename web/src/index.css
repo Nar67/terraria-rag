@@ -195,6 +195,7 @@ input[type='range'] { accent-color: var(--gold); width: 100%; }
 .cite:hover { background: var(--gold); color: #1a1500; }
 .item-link { color: var(--gold); text-decoration: underline dotted 1px; text-underline-offset: 3px; }
 .answer-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.feedback { display: flex; align-items: center; gap: .5rem; margin: 1rem 0 0; }
 .pill { display: inline-flex; align-items: center; gap: .4rem; padding: .4rem .85rem; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--inset); font-size: .85rem; font-weight: 600; }
 .pill:hover { border-color: var(--gold); color: var(--gold); }
 .closest { margin-top: 1rem; padding: .7rem .9rem; background: var(--inset); border-radius: 8px; }

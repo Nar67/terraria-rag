@@ -25,8 +25,12 @@ import logging
 import os
 import sys
 
+import time
+
 import openai
 from openai import OpenAI
+
+import obs
 
 log = logging.getLogger("rag.llm")
 
@@ -90,8 +94,85 @@ def pick_model(client, think=None):
 
 
 def make_client():
-    """The OpenAI-compatible client for the model server (one retry)."""
-    return OpenAI(base_url=LLM_URL, api_key=LLM_KEY, timeout=LLM_TIMEOUT, max_retries=1)
+    """The OpenAI-compatible client for the model server (one retry). Every
+    chat call through it is metered into the usage stream (obs.py)."""
+    client = OpenAI(base_url=LLM_URL, api_key=LLM_KEY, timeout=LLM_TIMEOUT, max_retries=1)
+    meter(client)
+    return client
+
+
+def _fetch_models():
+    import httpx
+    reply = httpx.get(f"{LLM_URL.rstrip('/')}/models", headers={"Authorization": f"Bearer {LLM_KEY}"}, timeout=10)
+    reply.raise_for_status()
+    return reply.json().get("data", [])
+
+
+def _record_call(kind, model, usage, finish, seconds, complete=True):
+    """One usage event (OpenTelemetry GenAI attribute names where they exist)."""
+    if not obs.enabled("usage"):
+        return
+    tokens_in = getattr(usage, "prompt_tokens", None)
+    tokens_out = getattr(usage, "completion_tokens", None)
+    details = getattr(usage, "completion_tokens_details", None)
+    obs.emit("usage", "llm_call", **{
+        "gen_ai.operation.name": "chat", "gen_ai.request.model": model,
+        "server.address": LLM_URL.split("//")[-1].split("/")[0],
+        "rag.call_kind": kind, "gen_ai.usage.input_tokens": tokens_in, "gen_ai.usage.output_tokens": tokens_out,
+        "rag.usage.reasoning_tokens": getattr(details, "reasoning_tokens", None),
+        "gen_ai.response.finish_reasons": finish, "duration_s": round(seconds, 3), "complete": complete,
+        "cost_usd": obs.cost(model, tokens_in, tokens_out, obs.prices(_fetch_models))})
+
+
+class _MeteredStream:
+    """A streamed reply that records its usage once, when it ends or is closed
+    (closed early = no usage from the server: tokens null, complete false)."""
+
+    def __init__(self, stream, record):
+        self.stream, self.record = stream, record
+        self.usage, self.finish, self.done = None, [], False
+
+    def __iter__(self):
+        try:
+            for event in self.stream:
+                if getattr(event, "usage", None) is not None:
+                    self.usage = event.usage
+                for choice in getattr(event, "choices", None) or []:
+                    if choice.finish_reason:
+                        self.finish.append(choice.finish_reason)
+                yield event
+        finally:
+            self._finish(complete=self.usage is not None)
+
+    def close(self):
+        self.stream.close()
+        self._finish(complete=False)
+
+    def _finish(self, complete):
+        if not self.done:
+            self.done = True
+            self.record(self.usage, self.finish, complete)
+
+
+def meter(client):
+    """Wrap client.chat.completions.create so every call is recorded in the
+    usage stream. Streamed calls ask for usage in their last event."""
+    completions = client.chat.completions
+    create = completions.create
+
+    def metered(*args, **kwargs):
+        kind = obs.call_kind.get() or ("planner" if kwargs.get("tools") else
+                                       "answer" if kwargs.get("stream") else "plain")
+        model, started = kwargs.get("model"), time.monotonic()
+        if kwargs.get("stream"):
+            kwargs.setdefault("stream_options", {"include_usage": True})
+            return _MeteredStream(create(*args, **kwargs), lambda usage, finish, complete: _record_call(
+                kind, model, usage, finish, time.monotonic() - started, complete))
+        reply = create(*args, **kwargs)
+        _record_call(kind, model, reply.usage, [c.finish_reason for c in reply.choices], time.monotonic() - started)
+        return reply
+    completions.create = metered
+    return client
 
 
 def server_base():
@@ -323,8 +404,12 @@ def generate(client, model, messages, think, temperature=None, seed=None, max_to
         # (ftw-seed on OVH, §105). Ask once more without reasoning.
         log.info("no answer after reasoning; asking again without reasoning")
         retried = True
-        cut_off = generate(client, model, messages, False, seed=seed, max_tokens=None,
-                           on_answer=got_answer)["cut_off"]
+        kind = obs.call_kind.set("retry")
+        try:
+            cut_off = generate(client, model, messages, False, seed=seed, max_tokens=None,
+                               on_answer=got_answer)["cut_off"]
+        finally:
+            obs.call_kind.reset(kind)
     return {"answer": "".join(answer).strip(), "cut_off": cut_off, "budget_forced": over_budget,
             "retried_without_reasoning": retried}
 

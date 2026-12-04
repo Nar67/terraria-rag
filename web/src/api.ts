@@ -33,6 +33,7 @@ export interface Answer {
   cut_off: boolean
   items: ItemMention[]
   crafting_trees: string[]
+  request_id?: string | null
   license: string
 }
 
@@ -86,6 +87,15 @@ export async function search(question: string, k: number, mode: Mode): Promise<S
     body: JSON.stringify({ question, k, mode }),
   }))
   return (await r.json()).sources
+}
+
+/** Thumbs up/down on an answer (logged by its request id, no text). */
+export async function sendFeedback(requestId: string, rating: 'up' | 'down'): Promise<void> {
+  await check(await fetch('/v1/feedback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ request_id: requestId, rating }),
+  }))
 }
 
 /** Splits a Server-Sent Events buffer into complete events and the rest. */

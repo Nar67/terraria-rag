@@ -64,6 +64,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
+import contextvars
+
+import obs
 from llm import LLM_URL, explain, generate, make_client, pick_model
 from pipeline import build_messages, prepare
 from signals import answer_signals, closest_pages
@@ -144,9 +147,20 @@ class DailyCap:
 DAILY_CAP = DailyCap(os.environ.get("RAG_DAILY_ANSWERS", "500" if PUBLIC else "0"))
 
 
+def client_ip(request):
+    return request.client.host if request.client else "?"
+
+
+def security(event, request=None, **fields):
+    """A refusal or anomaly in the security stream; the client only as a salted hash."""
+    obs.emit("security", event, **({"client": obs.ip_hash(client_ip(request))} if request is not None else {}),
+             **({"route": request.url.path} if request is not None else {}), **fields)
+
+
 def limit(rate, request, what):
-    wait = rate.wait(request.client.host if request.client else "?")
+    wait = rate.wait(client_ip(request))
     if wait:
+        security("rate_limited", request, what=what, retry_after_s=int(wait) + 1)
         raise HTTPException(429, f"too many {what}; try again in {wait / 60:.0f} min" if wait >= 90
                             else f"too many {what}; try again in {wait:.0f} s",
                             headers={"Retry-After": str(int(wait) + 1)})
@@ -158,6 +172,7 @@ def limit_answers(request):
     wait = DAILY_CAP.wait()
     if wait:
         log.warning("daily answer cap reached (RAG_DAILY_ANSWERS)")
+        security("daily_cap", request, retry_after_s=int(wait) + 1)
         raise HTTPException(503, f"the site's daily question limit is reached; try again in {wait / 3600:.0f} h"
                             if wait >= 5400 else "the site's daily question limit is reached; try again shortly",
                             headers={"Retry-After": str(int(wait) + 1)})
@@ -175,6 +190,7 @@ def take_slot():
                          headers={"Retry-After": "30"})
     with _waiting_lock:
         if _waiting >= MAX_QUEUE:
+            security("queue_full", waiting=_waiting)
             raise busy
         _waiting += 1
     try:
@@ -183,6 +199,7 @@ def take_slot():
         with _waiting_lock:
             _waiting -= 1
     if not got:
+        security("queue_timeout", wait_s=QUEUE_WAIT)
         raise busy
 
 
@@ -193,6 +210,7 @@ class Cancelled(Exception):
 def model_error(e):
     """What a client is told about a model server error (details only when not public)."""
     log.warning(f"model server: {explain(e) or e}")
+    security("model_error", error=type(e).__name__)
     return "the model server is unavailable; try again later" if PUBLIC else (explain(e) or str(e))
 
 
@@ -264,7 +282,14 @@ class AskResponse(BaseModel):
                                                      "(GET /v1/tree/{item}) in the answer")
     crafting_trees: list[str] = Field([], description="the items whose tree answers the question: the recipe "
                                                       "looked up, or an item a crafting question names")
+    request_id: str | None = Field(None, description="this answer's id in the logs; POST /v1/feedback with it")
     license: str = LICENSE
+
+
+class FeedbackRequest(BaseModel):
+    request_id: str = Field(pattern=r"^[0-9a-f]{16}$", description="the answer's request_id")
+    rating: Literal["up", "down"]
+    reason: Literal["wrong", "incomplete", "no_sources", "other"] | None = None
 
 
 class TreeResponse(BaseModel):
@@ -326,7 +351,12 @@ def tree_links(question, results, answer_text, finder):
 
 @asynccontextmanager
 async def lifespan(app):
+    directory = obs.setup()
     load()
+    if directory:
+        log.info(f"structured logs in {directory}")
+        obs.emit("app", "startup", public=PUBLIC, max_parallel=MAX_PARALLEL, daily_cap=DAILY_CAP.n,
+                 questions_logged=obs.enabled("questions"))
     yield
 
 
@@ -376,6 +406,36 @@ class SecurityHeaders:
 app.add_middleware(SecurityHeaders)
 
 
+class RequestLog:
+    """A request id for every request (contextvar, X-Request-ID header) and
+    one "http" metrics event per /v1 request with its status and duration
+    (pure ASGI: for a streamed answer the duration runs to the stream's end)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        rid, started, status = obs.new_request_id(), time.monotonic(), {"code": None}
+
+        async def send_with_id(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+                MutableHeaders(scope=message)["X-Request-ID"] = rid
+            await send(message)
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            if scope["path"].startswith("/v1/"):
+                route = scope["path"] if not scope["path"].startswith("/v1/tree/") else "/v1/tree/{item}"
+                obs.emit("metrics", "http", method=scope["method"], route=route, status=status["code"],
+                         duration_s=round(time.monotonic() - started, 3))
+
+
+app.add_middleware(RequestLog)  # outermost: the id is set before anything else runs
+
+
 def _source(n, r, cited=False):
     return Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"], cited=cited)
 
@@ -389,16 +449,23 @@ def answer(req, emit=lambda event, data: None, cancelled=None):
     Raises HTTPException (404 nothing found, 503 busy or model server down)."""
     s = load()
     started = time.time()
+    clock = time.monotonic()
     # One local GPU: answers beyond MAX_PARALLEL wait for a slot, and past
     # QUEUE_WAIT get a 503 instead of timing out on the model server (§68).
     # The slot covers the agent's searches too: planning them uses the model.
     take_slot()
-    searches = []
+    queue_wait = time.monotonic() - clock
+    searches, steps, first_token = [], [], {}
 
     def on_search(query, found):
         searches.append(query)
+        steps.append(_step(found, time.monotonic() - clock))
         if len(searches) > 1:  # the first search is the question itself
             emit("search", {"query": query, "pages": list(dict.fromkeys(r["title"] for r in found))})
+
+    def on_answer(text):
+        first_token.setdefault("s", time.monotonic() - clock)
+        emit("answer", {"text": text})
     try:
         if cancelled is not None and cancelled.is_set():
             raise Cancelled
@@ -407,27 +474,46 @@ def answer(req, emit=lambda event, data: None, cancelled=None):
             agent = {"client": s["client"], "planner": pick_model(s["client"], think=False), "on_search": on_search}
         results, lookup = prepare(req.question, s["searcher"], s["book"], k=req.k, mode=req.mode,
                                   history=req.history, think=req.think, agent=agent)
+        if not steps:  # one search, no agent
+            steps.append(_step(results, time.monotonic() - clock))
         if not results:
             raise HTTPException(404, "no matching wiki excerpts found")
         emit("sources", {"lookup": lookup, "sources": [_source(n, r).model_dump() for n, r in enumerate(results, 1)]})
         think = False if lookup else req.think
         model = pick_model(s["client"], think=think)
         out = generate(s["client"], model, build_messages(req.question, results, lookup), think,
-                       on_reasoning=lambda text: emit("reasoning", {"text": text}),
-                       on_answer=lambda text: emit("answer", {"text": text}))
+                       on_reasoning=lambda text: emit("reasoning", {"text": text}), on_answer=on_answer)
     except openai.OpenAIError as e:
         raise HTTPException(503, model_error(e)) from e
     finally:
         GENERATING.release()
     sig = answer_signals(req.question, results, out["answer"])
+    # Metadata only (F.28): ids, scores and counts; the question and the
+    # agent's queries (derived from it) only in the opt-in questions stream.
+    obs.emit("metrics", "answer", **{
+        "gen_ai.request.model": model, "agent": req.agent, "think": think, "lookup": lookup, "mode": req.mode,
+        "k": req.k, "steps": steps, "sources": len(results), "status": sig["status"],
+        "citation_coverage": sig["citation_coverage"], "cited": len(sig["cited"]),
+        "fact_sources": sig["fact_sources"], "answer_chars": len(out["answer"]), "cut_off": out["cut_off"],
+        "budget_forced": out["budget_forced"], "retried_without_reasoning": out.get("retried_without_reasoning", False),
+        "queue_wait_s": round(queue_wait, 3), "first_token_s": round(first_token["s"], 3) if first_token else None,
+        "duration_s": round(time.monotonic() - clock, 3)})
+    obs.emit("questions", "question", question=req.question, searches=searches[1:], status=sig["status"])
     return AskResponse(
         question=req.question, answer=out["answer"], status=sig["status"],
         signals=Signals(**{k: v for k, v in sig.items() if k != "status"}),
         sources=[_source(n, r, n in sig["cited"]) for n, r in enumerate(results, 1)],
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
         lookup=lookup, searches=searches[1:], model=model, seconds=round(time.time() - started, 1),
-        budget_forced=out["budget_forced"], cut_off=out["cut_off"],
+        budget_forced=out["budget_forced"], cut_off=out["cut_off"], request_id=obs.request_id.get(),
         **dict(zip(("items", "crafting_trees"), tree_links(req.question, results, out["answer"], item_finder(s)))))
+
+
+def _step(found, at):
+    """One retrieval step for the metrics: what came back, not what was asked."""
+    return {"at_s": round(at, 3), "chunks": [r["id"] for r in found],
+            "scores": [round(r["score"], 4) if isinstance(r.get("score"), (int, float)) else None for r in found],
+            "facts": sum(1 for r in found if r.get("kind") == "facts"), "empty": not found}
 
 
 @app.post("/v1/ask", response_model=AskResponse)
@@ -454,17 +540,22 @@ def ask_stream(req: AskRequest, request: Request):
         events.put((event, data))
 
     def work():
+        started = time.monotonic()
         try:
             events.put(("done", answer(req, emit, cancelled).model_dump()))
         except Cancelled:
             log.info("client went away: answer stopped")
+            obs.emit("metrics", "answer_cancelled", after_s=round(time.monotonic() - started, 3))
         except HTTPException as e:
             events.put(("error", {"status": e.status_code, "detail": e.detail}))
+            obs.emit("metrics", "answer_error", status=e.status_code)
         except Exception as e:  # noqa: BLE001  (report it to the client instead of hanging the stream)
             log.exception("answer failed")
+            security("internal_error", request, error=type(e).__name__)
             events.put(("error", {"status": 500, "detail": "internal error" if PUBLIC else str(e)}))
         events.put(None)
-    threading.Thread(target=work, daemon=True).start()
+    # the worker inherits the request's context (its request id)
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True).start()
 
     async def stream():
         try:
@@ -473,6 +564,15 @@ def ask_stream(req: AskRequest, request: Request):
         finally:  # done, or the client disconnected
             cancelled.set()
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/v1/feedback")
+def feedback(req: FeedbackRequest, request: Request):
+    """Thumbs up/down on an answer, by its request_id (metrics stream; no
+    free text, so no personal data)."""
+    limit(SEARCH_LIMIT, request, "requests")
+    obs.emit("metrics", "feedback", answer_request_id=req.request_id, rating=req.rating, reason=req.reason)
+    return {"ok": True}
 
 
 @app.post("/v1/search", response_model=SearchResponse)

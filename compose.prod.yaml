@@ -36,12 +36,15 @@ services:
       RAG_LLM_MODEL: qwen3.6-35b-a3b
       RAG_LLM_STRICT: "1"
       RAG_API_MAX_PARALLEL: "4"   # a hosted model takes several answers at once
+      RAG_LOG_DIR: /app/logs      # JSON-lines streams (obs.py); summary: scripts/logstats.py
+      RAG_LOG_QUESTIONS: ${RAG_LOG_QUESTIONS:-0}   # questions are personal data: off unless set
       HOME: /tmp
     ports:
       - "127.0.0.1:${RAG_API_PORT:-8000}:8000"   # for Caddy on the host network only
     volumes:
       - ./index:/seed:ro,z
       - index:/app/index
+      - logs:/app/logs
     # copies the index into the volume as root, then runs uvicorn as uid 10001
     command: ["sh", "scripts/prod-start.sh"]
     depends_on:
@@ -85,6 +88,7 @@ services:
 
 volumes:
   index: {}
+  logs: {}
   caddy-data: {}
   caddy-config: {}
 

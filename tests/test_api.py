@@ -156,7 +156,8 @@ def test_ask_stream_sends_searches_sources_text_then_the_same_answer(client, mon
     assert "".join(d["text"] for e, d in events if e == "answer").strip() == text
     done = events[-1][1]
     assert done == client.post("/v1/ask", json={"question": "What does King Slime drop?"}).json() | {
-        "seconds": done["seconds"]}
+        "seconds": done["seconds"], "request_id": done["request_id"]}
+    assert done["request_id"] == r.headers["X-Request-ID"]  # the worker thread kept the request's id
 
 
 def test_ask_stream_reports_errors_as_events(client, monkeypatch):
