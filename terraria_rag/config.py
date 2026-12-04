@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent.parent  # the project root (the package i
 
 # Everything generated lives in data/ (DEVLOG §108): the saved wiki pages, their
 # text, the chunks, the index (vectors, BM25, facts, sprites), crafting trees.
-DATA_DIR = HERE / "data"
+DATA_DIR = Path(os.environ.get("RAG_DATA_DIR") or HERE / "data")  # RAG_DATA_DIR: e.g. the e2e tests' demo data
 HTML_DIR = DATA_DIR / "html"
 TEXT_DIR = DATA_DIR / "text"
 CHUNKS = DATA_DIR / "chunks.jsonl"

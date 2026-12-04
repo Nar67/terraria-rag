@@ -35,3 +35,8 @@ dev = [
 # The package is terraria_rag/ in the project root (DEVLOG §108).
 pythonpath = ["."]
 testpaths = ["tests"]
+# End-to-end tests (tests/e2e, DEVLOG §109) start the real API on a demo index
+# with a fake model server: `uv run pytest -m e2e`. `live` = against a real
+# model (opt-in). The default run leaves both out.
+markers = ["e2e: end-to-end, real API + fake model server", "live: needs a real model server"]
+addopts = "-m 'not e2e and not live'"
