@@ -22,6 +22,12 @@ RUN uv sync --frozen --no-dev --no-install-project
 # The embedding model, so the containers start without downloading it.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
 
+# A non-root user for production (compose.prod.yaml runs the API as it, with
+# the index in a volume it owns; DEVLOG §93, §106). Local compose.yaml keeps
+# root, since rootless Podman maps the bind-mounted ./index to root.
+RUN useradd --system --uid 10001 --no-create-home --home-dir /tmp app \
+    && chown -R app:app /opt/fastembed && mkdir -p /app/index && chown app:app /app/index
+
 COPY *.py ./
 COPY samples/ samples/
 COPY scripts/ scripts/

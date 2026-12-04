@@ -80,7 +80,7 @@ export default function App() {
 
       <footer hidden={tab === 'tree'}>
         Answers from the <a href="https://terraria.wiki.gg" target="_blank" rel="noreferrer">Terraria Wiki</a> with
-        a local model · wiki content CC BY-NC-SA 4.0 · game art © Re-Logic
+        an open-weight model · wiki content CC BY-NC-SA 4.0 · game art © Re-Logic
       </footer>
     </div>
   )

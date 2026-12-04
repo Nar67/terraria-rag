@@ -225,6 +225,27 @@ def test_ask_over_the_limit_is_429(client, monkeypatch):
     assert r.status_code == 429 and int(r.headers["Retry-After"]) > 3500 and "60 min" in r.json()["detail"]
 
 
+def test_daily_cap_counts_per_utc_day():
+    now = [86400 * 100 + 3600.0]  # 01:00 UTC
+    cap = api.DailyCap("2", clock=lambda: now[0])
+    assert cap.wait() == 0 and cap.wait() == 0
+    assert cap.wait() == 23 * 3600                        # until midnight UTC
+    now[0] = 86400 * 101 + 1                              # the next day: a fresh count
+    assert cap.wait() == 0
+    assert api.DailyCap("0").wait() == 0                  # 0 = off
+
+
+def test_ask_over_the_daily_cap_is_503(client, monkeypatch):
+    """The cap is for the whole site: a second client is refused too."""
+    answer_with(monkeypatch, "King Slime drops the Royal Gel [1].")
+    monkeypatch.setattr(api, "DAILY_CAP", api.DailyCap("1"))
+    assert client.post("/v1/ask", json={"question": "What does King Slime drop?"}).status_code == 200
+    r = client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"},
+                    headers={"X-Forwarded-For": "203.0.113.9"})
+    assert r.status_code == 503 and "daily question limit" in r.json()["detail"]
+    assert int(r.headers["Retry-After"]) > 0
+
+
 def test_full_queue_is_503_at_once(client, monkeypatch):
     answer_with(monkeypatch, "x")
     monkeypatch.setattr(api, "MAX_QUEUE", 0)

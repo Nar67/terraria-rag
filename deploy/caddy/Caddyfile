@@ -1,0 +1,26 @@
+# Public front for the deployed app (compose.prod.yaml, DEVLOG §106).
+# HTTPS with an automatic Let's Encrypt certificate for RAG_DOMAIN (for a
+# local test, RAG_DOMAIN=localhost gets Caddy's own local certificate).
+#
+# Caddy runs on the host's network: under rootless Podman a published port
+# hides the client's address (every request seemed to come from Caddy's own
+# container IP, §106), which would turn the per-IP limits into one limit for
+# everybody. On the host network it sees real client IPs and passes them on
+# in X-Forwarded-For to the API, which listens on 127.0.0.1 only.
+{
+	admin off
+	http_port {$RAG_HTTP_PORT:80}
+	https_port {$RAG_HTTPS_PORT:443}
+}
+
+{$RAG_DOMAIN} {
+	# compress the web app's files, never the streamed answers (SSE)
+	@static not path /v1/*
+	encode @static zstd gzip
+
+	reverse_proxy 127.0.0.1:{$RAG_API_PORT:8000} {
+		flush_interval -1 # stream answers as they are written
+	}
+
+	header -Server
+}

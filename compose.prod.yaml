@@ -1,0 +1,93 @@
+# Production: the whole site on one VPS (DEVLOG F.27, §106). A standalone file:
+#
+#   podman compose -f compose.prod.yaml up -d --build
+#
+# Before the first start, on the server:
+#   - ./index/   the search index (rsync it from the PC; 300+ MB, not in the image)
+#   - the OVH key as a Podman secret:  podman secret create ovh_ai_key -   (paste, Ctrl-D)
+#   - RAG_DOMAIN in .env next to this file (e.g. RAG_DOMAIN=rag.example.org) and
+#     a DNS A record for it pointing at the server; ports 80 and 443 open.
+#   - rootless Podman binding 80/443 on the host network needs
+#     sysctl net.ipv4.ip_unprivileged_port_start=80 (or run as root).
+#
+# Local test (rootless, no real domain; the dev API may already use 8000):
+#   RAG_DOMAIN=localhost RAG_HTTP_PORT=8081 RAG_HTTPS_PORT=8444 RAG_API_PORT=8001 \
+#     podman compose -p terraria-prod -f compose.prod.yaml up -d
+#   curl -k https://localhost:8444/v1/health
+#
+# Only Caddy is reachable from outside (the API listens on 127.0.0.1). The API's server runs as a non-root
+# user (scripts/prod-start.sh drops to uid 10001 after copying the index into
+# a volume it owns: Chroma can't open a read-only index, §93) with a read-only
+# root filesystem and no-new-privileges. The copy is refreshed from ./index at
+# every start.
+
+services:
+  api:
+    build: .
+    image: terraria-rag:latest
+    read_only: true
+    security_opt:
+      - no-new-privileges
+    tmpfs:
+      - /tmp
+    environment:
+      RAG_PUBLIC: "1"
+      RAG_LLM_URL: http://key-proxy:8098/v1
+      RAG_LLM_MODEL: qwen3.6-35b-a3b
+      RAG_LLM_STRICT: "1"
+      RAG_API_MAX_PARALLEL: "4"   # a hosted model takes several answers at once
+      HOME: /tmp
+    ports:
+      - "127.0.0.1:${RAG_API_PORT:-8000}:8000"   # for Caddy on the host network only
+    volumes:
+      - ./index:/seed:ro,z
+      - index:/app/index
+    # copies the index into the volume as root, then runs uvicorn as uid 10001
+    command: ["sh", "scripts/prod-start.sh"]
+    depends_on:
+      - key-proxy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  key-proxy:
+    image: docker.io/library/caddy:2
+    volumes:
+      - ./deploy/key-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+    secrets:
+      - ovh_ai_key
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    restart: unless-stopped
+
+  caddy:
+    image: docker.io/library/caddy:2
+    # the host's network, so it sees real client IPs (see deploy/caddy/Caddyfile)
+    network_mode: host
+    environment:
+      RAG_DOMAIN: ${RAG_DOMAIN:?set RAG_DOMAIN in .env}
+      RAG_HTTP_PORT: ${RAG_HTTP_PORT:-80}
+      RAG_HTTPS_PORT: ${RAG_HTTPS_PORT:-443}
+      RAG_API_PORT: ${RAG_API_PORT:-8000}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - caddy-data:/data        # certificates: keep them across restarts
+      - caddy-config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  index: {}
+  caddy-data: {}
+  caddy-config: {}
+
+secrets:
+  ovh_ai_key:
+    external: true

@@ -34,7 +34,9 @@ answer stops when its client disconnects (/v1/ask's doesn't).
 
 Online (DEVLOG §93): RAG_PUBLIC=1 turns on per-IP limits (RAG_ASK_LIMIT,
 default 20 questions per hour; RAG_SEARCH_LIMIT, default 200 per hour; "N/S"
-= N per S seconds, "0" = off), generic error messages, a /v1/health without
+= N per S seconds, "0" = off), a daily cap on answers for the whole site
+(RAG_DAILY_ANSWERS, default 500 per UTC day; a hosted model costs per token),
+generic error messages, a /v1/health without
 the model server's details, and no /docs. Every response gets security
 headers (CSP, nosniff, frame and referrer policy). Behind a reverse proxy,
 start uvicorn with --forwarded-allow-ips set to the proxy's address so the
@@ -112,11 +114,52 @@ ASK_LIMIT = RateLimit(os.environ.get("RAG_ASK_LIMIT", "20/3600" if PUBLIC else "
 SEARCH_LIMIT = RateLimit(os.environ.get("RAG_SEARCH_LIMIT", "200/3600" if PUBLIC else "0"))
 
 
+class DailyCap:
+    """At most `n` answers per UTC day for the whole site (all clients); n=0 =
+    no cap. With a hosted model every answer costs tokens (~$0.005 on OVH,
+    DEVLOG §105), so this bounds the daily bill whatever the per-IP limits let
+    through."""
+
+    def __init__(self, n, clock=time.time):
+        self.n, self.clock = int(n), clock
+        self.day, self.count = None, 0
+        self.lock = threading.Lock()
+
+    def wait(self):
+        """0 if one more answer is allowed today (and counts it), else seconds
+        until the next UTC day."""
+        if not self.n:
+            return 0
+        now = self.clock()
+        with self.lock:
+            day = int(now // 86400)
+            if day != self.day:
+                self.day, self.count = day, 0
+            if self.count >= self.n:
+                return (day + 1) * 86400 - now
+            self.count += 1
+            return 0
+
+
+DAILY_CAP = DailyCap(os.environ.get("RAG_DAILY_ANSWERS", "500" if PUBLIC else "0"))
+
+
 def limit(rate, request, what):
     wait = rate.wait(request.client.host if request.client else "?")
     if wait:
         raise HTTPException(429, f"too many {what}; try again in {wait / 60:.0f} min" if wait >= 90
                             else f"too many {what}; try again in {wait:.0f} s",
+                            headers={"Retry-After": str(int(wait) + 1)})
+
+
+def limit_answers(request):
+    """The per-IP question limit, then the site's daily answer cap."""
+    limit(ASK_LIMIT, request, "questions")
+    wait = DAILY_CAP.wait()
+    if wait:
+        log.warning("daily answer cap reached (RAG_DAILY_ANSWERS)")
+        raise HTTPException(503, f"the site's daily question limit is reached; try again in {wait / 3600:.0f} h"
+                            if wait >= 5400 else "the site's daily question limit is reached; try again shortly",
                             headers={"Retry-After": str(int(wait) + 1)})
 
 
@@ -389,7 +432,7 @@ def answer(req, emit=lambda event, data: None, cancelled=None):
 
 @app.post("/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest, request: Request):
-    limit(ASK_LIMIT, request, "questions")
+    limit_answers(request)
     return answer(req)
 
 
@@ -402,7 +445,7 @@ def ask_stream(req: AskRequest, request: Request):
     """The /v1/ask answer as Server-Sent Events while it is written (see the
     module docstring). The answer runs in a worker thread, which stops at its
     next event once the client has gone (closing the model server's stream)."""
-    limit(ASK_LIMIT, request, "questions")
+    limit_answers(request)
     events, cancelled = queue.Queue(), threading.Event()
 
     def emit(event, data):

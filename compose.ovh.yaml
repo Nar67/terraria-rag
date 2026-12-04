@@ -31,7 +31,7 @@ services:
   api:
     environment:
       RAG_LLM_URL: http://key-proxy:8098/v1
-      RAG_LLM_MODEL: Qwen3.5-9B
+      RAG_LLM_MODEL: qwen3.6-35b-a3b
       RAG_LLM_STRICT: "1"
     depends_on:
       - key-proxy
