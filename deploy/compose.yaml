@@ -1,31 +1,35 @@
 # terraria-rag: API + web app, and optionally the model server (DEVLOG §61).
-# Works with `docker compose` and `podman compose`.
+# Works with `docker compose` and `podman compose`, run from the project root:
 #
-# 1. Your own index and your own Ollama on the host (the usual local setup):
-#      docker compose up --build
+# 1. Your own index (data/index) and your own Ollama on the host (the usual local setup):
+#      docker compose -f deploy/compose.yaml up --build
 # 2. Demo index from the 8 sample pages (no wiki download needed):
-#      RAG_INDEX=demo-index docker compose --profile demo run --rm seed
-#      RAG_INDEX=demo-index docker compose up --build
+#      RAG_INDEX=demo-index docker compose -f deploy/compose.yaml --profile demo run --rm seed
+#      RAG_INDEX=demo-index docker compose -f deploy/compose.yaml up --build
 # 3. Ollama in a container too (CPU; see compose.amd.yaml for an AMD GPU):
-#      RAG_LLM_URL=http://ollama:11434/v1 docker compose --profile ollama up --build
+#      RAG_LLM_URL=http://ollama:11434/v1 docker compose -f deploy/compose.yaml --profile ollama up --build
 #    The first start pulls qwen3.5:9b (~6.6 GB) and creates the two models.
 #
-# Web app: http://127.0.0.1:8000 · API docs: http://127.0.0.1:8000/docs
+# Paths below are relative to this file (deploy/). Web app: http://127.0.0.1:8000
+# · API docs: http://127.0.0.1:8000/docs
+name: terraria-rag
 
 x-app: &app
-  build: .
+  build:
+    context: ..            # the project root
+    dockerfile: Dockerfile
   image: terraria-rag:latest
   environment:
     RAG_LLM_URL: ${RAG_LLM_URL:-http://host.docker.internal:11434/v1}
   extra_hosts:
     - "host.docker.internal:host-gateway"
   volumes:
-    - ${RAG_INDEX:-./index}:/app/index:z
+    - ${RAG_INDEX:-../data/index}:/app/data/index:z
 
 services:
   api:
     <<: *app
-    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "terraria_rag.api:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -54,7 +58,7 @@ services:
     environment:
       OLLAMA_HOST: ollama:11434
     volumes:
-      - ./models:/models:ro,z
+      - ../models:/models:ro,z
     entrypoint: ["sh", "-c", "sleep 5 && ollama pull qwen3.5:9b && ollama create qwen3.5-9b-rag -f /models/Modelfile && ollama create qwen3.5-9b-rag-think -f /models/Modelfile.think"]
     depends_on:
       - ollama

@@ -2,9 +2,9 @@
 """Crafting trees from the wiki's recipe tables, drawn like the wiki's.
 
 Usage:
-    uv run trees.py "Zenith"                     # text tree + trees/Zenith.html
-    uv run trees.py "Terra Blade" --depth 3      # stop after 3 levels
-    uv run trees.py "Night's Edge" --no-html     # text only
+    uv run rag trees "Zenith"                     # text tree + trees/Zenith.html
+    uv run rag trees "Terra Blade" --depth 3      # stop after 3 levels
+    uv run rag trees "Night's Edge" --no-html     # text only
 
 The recipes come from index/facts.json (facts.py: every `table.recipes` on the
 saved wiki pages). An item's tree is its recipe, then each ingredient's
@@ -31,11 +31,11 @@ from pathlib import Path
 import os
 from urllib.parse import quote, unquote
 
-from config import HERE, INDEX_DIR
+from .config import HERE, HTML_DIR, INDEX_DIR, TREES_DIR
 
-HTML_DIR = HERE / "html"  # the saved wiki pages (download.py)
+# HTML_DIR (config): the saved wiki pages (download.py)
 FACTS = INDEX_DIR / "facts.json"
-OUT_DIR = HERE / "trees"
+OUT_DIR = TREES_DIR
 SPRITES_DIR = INDEX_DIR / "sprites"  # sprites.py; the API serves it at /sprites/
 WIKI = "https://terraria.wiki.gg"
 NOT_CRAFTING = {"", "Shimmer", "Chlorophyte Extractinator"}

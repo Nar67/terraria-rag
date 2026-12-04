@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from judge import RETRY_TEMPERATURE, judge_one, quote_in, score
+from terraria_rag.judge import RETRY_TEMPERATURE, judge_one, quote_in, score
 
 SOURCES = [{"text": "\n".join([
     "Guide : Crafting a Shellphone > Goblin Tech",
@@ -82,7 +82,7 @@ def test_out_of_scope_refusal_in_answer(answer, rating):
     assert score(verdict, SOURCES, True, answer)["rating"] == "no"
 
 
-from judge import cohen_kappa  # noqa: E402
+from terraria_rag.judge import cohen_kappa  # noqa: E402
 
 
 @pytest.mark.parametrize("a, b, kappa", [
@@ -139,7 +139,7 @@ def test_quote_in_reads_a_literal_backslash_n_as_a_line_break():
 
 
 def test_load_questions_uses_the_runs_file(tmp_path):
-    from judge import load_questions
+    from terraria_rag.judge import load_questions
     path = tmp_path / "q.jsonl"
     path.write_text('{"id": "only-here", "question": "?"}\n\n', encoding="utf-8")
     assert set(load_questions({"questions": str(path)})) == {"only-here"}

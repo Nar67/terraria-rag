@@ -3,7 +3,7 @@
 import pytest
 from bs4 import BeautifulSoup
 
-from facts import MODES, mode_values, modes_of, parse_page
+from terraria_rag.facts import MODES, mode_values, modes_of, parse_page
 
 
 @pytest.mark.parametrize("classes, modes", [
@@ -116,7 +116,7 @@ def test_item_names_without_a_link():
     """Cells as on the wiki's list pages (Bathtubs, Dungeon_Bricks, Buckets):
     the item's name only as a span title, next to a version mark, an amount,
     a version note that links elsewhere, or an "Internal Item ID" link."""
-    from facts import link_name
+    from terraria_rag.facts import link_name
     from bs4 import BeautifulSoup
     cells = [
         '<td class="result"><span class="i"><img alt="Aetherium Bathtub"/><span><span title="Aetherium Bathtub">'
@@ -143,7 +143,7 @@ def test_station_from_listing_page():
 
 import json  # noqa: E402
 
-from facts import FactBook, asked_mode  # noqa: E402
+from terraria_rag.facts import FactBook, asked_mode  # noqa: E402
 
 BOSS = {"name": "King Slime", "page": "King_Slime", "url": "u", "hardmode_only": False,
         "tags": {"Type": ["Boss"]}, "coins": {},
@@ -202,7 +202,7 @@ def test_fact_text(book):
     ("3640", "3640"), ("", ""), (None, None),
 ])
 def test_form_life(value, shown):
-    from facts import _form_life
+    from terraria_rag.facts import _form_life
     assert _form_life(value) == shown
 
 
@@ -214,7 +214,7 @@ def test_asked_mode(question, mode):
     assert asked_mode(question) == mode
 
 
-from facts import parse_conditions  # noqa: E402
+from terraria_rag.facts import parse_conditions  # noqa: E402
 
 PAGE_MD = """# Nurse
 
@@ -304,7 +304,7 @@ def test_conditions_trigger(book, question, wanted):
     assert any(s["id"].startswith("facts:conditions") for s in book.for_question(question)) is wanted
 
 
-from facts import parse_bosses  # noqa: E402
+from terraria_rag.facts import parse_bosses  # noqa: E402
 
 
 def test_parse_bosses(tmp_path):

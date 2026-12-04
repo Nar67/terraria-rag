@@ -22,17 +22,19 @@ RUN uv sync --frozen --no-dev --no-install-project
 # The embedding model, so the containers start without downloading it.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
 
-# A non-root user for production (compose.prod.yaml runs the API as it, with
-# the index in a volume it owns; DEVLOG §93, §106). Local compose.yaml keeps
-# root, since rootless Podman maps the bind-mounted ./index to root.
+# A non-root user for production (deploy/compose.prod.yaml runs the API as it,
+# with the index in a volume it owns; DEVLOG §93, §106). The local
+# deploy/compose.yaml keeps root, since rootless Podman maps the bind-mounted
+# data/index to root.
 RUN useradd --system --uid 10001 --no-create-home --home-dir /tmp app \
-    && chown -R app:app /opt/fastembed && mkdir -p /app/index && chown app:app /app/index
+    && chown -R app:app /opt/fastembed && mkdir -p /app/data/index && chown app:app /app/data/index
 
-COPY *.py ./
+# The code is the terraria_rag package (DEVLOG §108); data lives in /app/data.
+COPY terraria_rag/ terraria_rag/
 COPY samples/ samples/
 COPY scripts/ scripts/
 COPY assets/ assets/
 COPY --from=web /web/dist web/dist/
 
 EXPOSE 8000
-CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "terraria_rag.api:app", "--host", "0.0.0.0", "--port", "8000"]

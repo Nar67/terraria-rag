@@ -16,7 +16,7 @@ breakdown instead:
 """
 import re
 
-from search import titles_in_query
+from .search import titles_in_query
 
 # The answer says the excerpts don't have it ("the provided wiki excerpts do not
 # cover...", "no information about...").

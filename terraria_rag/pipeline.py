@@ -89,7 +89,7 @@ def retrieve(question, searcher, book=None, k=8, mode="hybrid", history=None, ag
     several times (agent.py); the trace is then its searches, else None.
     knobs: search tuning (search.TUNING names), for eval.py's experiments."""
     if agent:
-        from agent import research
+        from .agent import research
         return research(question, searcher, agent["client"], agent["planner"], k=k, history=history,
                         on_search=agent.get("on_search", lambda query, found: None), facts=book,
                         **agent.get("options", {}),

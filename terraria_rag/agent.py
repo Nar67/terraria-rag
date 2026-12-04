@@ -21,9 +21,9 @@ import json
 import logging
 import re
 
-from llm import request_options
-from pipeline import format_sources
-from search import normalize
+from .llm import request_options
+from .pipeline import format_sources
+from .search import normalize
 
 log = logging.getLogger("rag.agent")
 

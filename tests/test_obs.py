@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import api
-import llm
-import obs
+from terraria_rag import api
+from terraria_rag import llm
+from terraria_rag import obs
 from test_api import RESULTS, answer_with, client  # noqa: F401  (pytest fixture)
 
 

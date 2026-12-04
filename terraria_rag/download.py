@@ -2,9 +2,9 @@
 """Download the Terraria Wiki (terraria.wiki.gg) and save each page's text.
 
 Usage:
-    python3 download.py                 # everything, about 4,000 pages (~70 min)
-    python3 download.py --limit 20      # a short test run
-    python3 download.py --list          # print the page list and exit
+    uv run rag download                 # everything, about 4,000 pages (~70 min)
+    uv run rag download --limit 20      # a short test run
+    uv run rag download --list          # print the page list and exit
 
 Follows the wiki's robots.txt: the page list comes from the published
 sitemap (the API and Special: pages are off-limits), only /wiki/ article
@@ -34,8 +34,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from config import add_logging_args, setup_logging
-from extract import extract
+from .config import DATA_DIR, add_logging_args, setup_logging
+from .extract import extract
 
 log = logging.getLogger("rag.download")
 
@@ -182,8 +182,8 @@ def rebuild_from_html(out):
 
 def main():
     ap = argparse.ArgumentParser(description="Download the Terraria Wiki as text.")
-    ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent,
-                    help="project folder (default: this script's folder)")
+    ap.add_argument("--out", type=Path, default=DATA_DIR,
+                    help="data folder: html/ and text/ go in it (default: data/)")
     ap.add_argument("--delay", type=float, default=1.0, help="seconds between requests (minimum 1)")
     ap.add_argument("--limit", type=int, default=0, help="stop after fetching this many pages")
     ap.add_argument("--keep-html", action="store_true", help="also save the HTML, gzipped, in html/")

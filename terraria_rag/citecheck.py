@@ -1,7 +1,7 @@
 """Citation accuracy: does each cited sentence's sources support it? (DEVLOG §62)
 
-    uv run citecheck.py eval/runs/NAME.json --save eval/runs/NAME.cites.json
-    uv run citecheck.py --calibrate          # agreement with eval/citation-labels.jsonl
+    uv run rag citecheck eval/runs/NAME.json --save eval/runs/NAME.cites.json
+    uv run rag citecheck --calibrate          # agreement with eval/citation-labels.jsonl
 
 For every answer sentence with [n] citations, the model (temperature 0, no
 reasoning) sees the sentence and ONLY the sources it cites. It must quote the
@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from config import HERE, Progress, add_logging_args, setup_logging
+from .config import HERE, Progress, add_logging_args, setup_logging
 
 LABELS = HERE / "eval" / "citation-labels.jsonl"
 CALIBRATION = HERE / "eval" / "citecheck-calibration.json"
@@ -55,9 +55,9 @@ def cited_sentences(answer, count):
 
 def check(client, model, sentence, sources):
     """One verdict for a sentence against the given sources."""
-    from llm import request_options
-    from pipeline import format_sources
-    from judge import RETRY_TEMPERATURE, quote_in
+    from .llm import request_options
+    from .pipeline import format_sources
+    from .judge import RETRY_TEMPERATURE, quote_in
     user = f"Excerpts:\n\n{format_sources(sources)}\n\nSentence to check:\n{re.sub(r'\[\d+\]', '', sentence).strip()}"
     request = dict(model=model, max_tokens=1024,
                    messages=[{"role": "system", "content": PROMPT}, {"role": "user", "content": user}],
@@ -108,14 +108,14 @@ def corrected_share(observed, sensitivity, specificity):
 
 
 def open_client():
-    from llm import make_client, pick_model
+    from .llm import make_client, pick_model
     client = make_client()
     return client, pick_model(client, think=False)
 
 
 def calibrate():
-    from judge import cohen_kappa, load_sources
-    from search import open_collection
+    from .judge import cohen_kappa, load_sources
+    from .search import open_collection
     client, model = open_client()
     labels = [json.loads(l) for l in LABELS.open(encoding="utf-8")]
     runs, col, pairs = {}, open_collection(), []
@@ -161,8 +161,8 @@ def main():
         return calibrate()
     if not args.run:
         sys.exit("give a run file, or --calibrate")
-    from judge import load_sources
-    from search import open_collection
+    from .judge import load_sources
+    from .search import open_collection
     client, model = open_client()
     col = open_collection()
     rows = [r for r in json.loads(args.run.read_text())["rows"] if r.get("answer") and r.get("answerable", True)]

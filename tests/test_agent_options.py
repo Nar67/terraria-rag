@@ -3,7 +3,7 @@ filter, sufficiency check."""
 import json
 from types import SimpleNamespace
 
-import agent
+from terraria_rag import agent
 from test_agent import FakeSearcher, tool_call
 
 S = agent.SEARCH_K
@@ -77,7 +77,7 @@ def test_sufficiency_insufficient_searches():
 
 
 def test_parse_agent_options():
-    from eval import parse_agent_options
+    from terraria_rag.eval import parse_agent_options
     assert parse_agent_options("max_searches=2, replace") == {"max_searches": 2, "replace": True}
 
 
@@ -99,7 +99,7 @@ def test_prompt_option_selects_the_planning_prompt():
 
 
 def test_parse_prompt_option():
-    from eval import parse_agent_options
+    from terraria_rag.eval import parse_agent_options
     assert parse_agent_options("prompt=v1,max_searches=2") == {"prompt": "v1", "max_searches": 2}
 
 
@@ -136,7 +136,7 @@ def test_named():
 
 def test_defaults_are_the_first_prompt_with_the_filter():
     assert agent.AGENT_DEFAULTS == {"prompt": "v1", "filter_found": True, "max_searches": 10}
-    from eval import parse_agent_options
+    from terraria_rag.eval import parse_agent_options
     assert parse_agent_options("filter_found=false,prompt=v2") == {"filter_found": False, "prompt": "v2"}
 
 

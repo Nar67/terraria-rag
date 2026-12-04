@@ -2,10 +2,10 @@
 """Search the wiki chunks: vector search, BM25 keyword search, or both merged.
 
 Usage:
-    uv run search.py "how do I summon the Eye of Cthulhu"
-    uv run search.py "Zenith recipe" -k 5 --full     # print whole chunks
-    uv run search.py "when was Zenith added" --mode vector
-    uv run search.py "what changed in 1.4.4"         # History chunks included
+    uv run rag search "how do I summon the Eye of Cthulhu"
+    uv run rag search "Zenith recipe" -k 5 --full     # print whole chunks
+    uv run rag search "when was Zenith added" --mode vector
+    uv run rag search "what changed in 1.4.4"         # History chunks included
 
 Needs the indexes built by index.py.
 
@@ -33,7 +33,7 @@ import Stemmer
 from chromadb.config import Settings
 from fastembed import TextEmbedding
 
-from config import (BM25_DIR, BM25_META, CHROMA_DIR, COLLECTION, EMBED_MODEL, QUERY_PREFIX,
+from .config import (BM25_DIR, BM25_META, CHROMA_DIR, COLLECTION, EMBED_MODEL, QUERY_PREFIX,
                     add_logging_args, setup_logging)
 
 log = logging.getLogger("rag.search")
@@ -125,7 +125,7 @@ def open_collection(create=False):
 class Searcher:
     def __init__(self):
         if not (CHROMA_DIR.exists() and BM25_META.exists()):
-            sys.exit("no index found; run: uv run index.py")
+            sys.exit("no index found; run: uv run rag index")
         self.collection = open_collection()
         meta = json.loads(BM25_META.read_text())
         vec_meta = self.collection.metadata or {}
@@ -133,10 +133,10 @@ class Searcher:
         # with this model's query vectors would return nonsense, so refuse.
         built_with = vec_meta.get("model")
         if built_with and built_with != EMBED_MODEL:
-            sys.exit(f"the index was built with {built_with}, config says {EMBED_MODEL}; run: uv run index.py")
+            sys.exit(f"the index was built with {built_with}, config says {EMBED_MODEL}; run: uv run rag index")
         if not vec_meta.get("build") or vec_meta.get("build") != meta.get("build"):
             log.warning("the vector and keyword indexes come from different builds "
-                        "(index.py was interrupted?); results may miss chunks. Run: uv run index.py")
+                        "(index.py was interrupted?); results may miss chunks. Run: uv run rag index")
         self.model = TextEmbedding(EMBED_MODEL)
         self.bm25 = bm25s.BM25.load(str(BM25_DIR))
         self.bm25_ids = meta["ids"]

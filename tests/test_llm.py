@@ -2,10 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import llm
-import pipeline
-from llm import MAX_ANSWER_TOKENS, MAX_THINKING_TOKENS, ThinkFilter, max_answer_tokens, thinking_options
-from signals import cited_numbers
+from terraria_rag import llm
+from terraria_rag import pipeline
+from terraria_rag.llm import MAX_ANSWER_TOKENS, MAX_THINKING_TOKENS, ThinkFilter, max_answer_tokens, thinking_options
+from terraria_rag.signals import cited_numbers
 
 STREAM = "<think>plan: cite [2]</think>Answer [2] uses a < sign and <b>tag</b>."
 

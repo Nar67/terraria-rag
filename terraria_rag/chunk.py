@@ -2,9 +2,9 @@
 """Split the wiki pages in text/ into chunks for retrieval.
 
 Usage:
-    uv run chunk.py                          # text/*.md -> chunks.jsonl
-    uv run chunk.py text/Zenith.md --show    # print one page's chunks instead
-    uv run chunk.py --strategy fixed -o chunks-fixed.jsonl   # see Strategies
+    uv run rag chunk                          # text/*.md -> chunks.jsonl
+    uv run rag chunk text/Zenith.md --show    # print one page's chunks instead
+    uv run rag chunk --strategy fixed -o chunks-fixed.jsonl   # see Strategies
 
 Every chunk fits the embedding model: counted with the bge-small-en-v1.5
 tokenizer, [CLS] and [SEP] included, it is at most --max-tokens (512) long,
@@ -55,7 +55,7 @@ from pathlib import Path
 from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
 
-from config import CHUNKS, EMBED_MAX_TOKENS, EMBED_MODEL, HERE, TEXT_DIR, Progress, add_logging_args, setup_logging
+from .config import CHUNKS, EMBED_MAX_TOKENS, EMBED_MODEL, HERE, TEXT_DIR, Progress, add_logging_args, setup_logging
 
 log = logging.getLogger("rag.chunk")
 

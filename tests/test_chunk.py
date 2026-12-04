@@ -1,7 +1,7 @@
 """Chunking rules. Uses the real bge tokenizer (downloaded once, then cached)."""
 import pytest
 
-from chunk import chunk_id, chunk_page, ntok
+from terraria_rag.chunk import chunk_id, chunk_page, ntok
 
 LIMIT = 512
 
@@ -84,7 +84,7 @@ def test_fixed_windows_keep_the_size(tmp_path):
 def test_fixed_last_window_is_not_a_tiny_copy(tmp_path):
     """A page 3 tokens longer than one window: the second window used to hold
     those 3 tokens behind 40 copied ones; now it ends at the page end, full size."""
-    from chunk import tokenizer
+    from terraria_rag.chunk import tokenizer
     body = " ".join(f"word{i}" for i in range(100))  # under the 512 limit
     total = len(tokenizer().encode(body, add_special_tokens=False).ids)
     size = total - 3 + ntok("Tail\n")  # budget = total - 3
@@ -103,7 +103,7 @@ def test_fixed_long_title_shrinks_the_overlap(tmp_path):
 
 
 def test_semantic_units_keep_every_heading():
-    from chunk import semantic_units
+    from terraria_rag.chunk import semantic_units
     lines = [("Intro line.", "Pg"), ("## Crafting", "Pg > Crafting"),
              ("### Recipes", "Pg > Crafting > Recipes"), ("- Wood x3", "Pg > Crafting > Recipes")]
     text = "\n".join(u for u, _ in semantic_units("Pg", lines, LIMIT))
@@ -111,7 +111,7 @@ def test_semantic_units_keep_every_heading():
 
 
 def test_semantic_units_heading_that_does_not_fit_is_its_own_unit():
-    from chunk import semantic_units
+    from terraria_rag.chunk import semantic_units
     long_line = " ".join(f"w{i}" for i in range(160))  # fits alone, not with the heading under a small limit
     limit = ntok("Pg\n" + long_line)
     units = semantic_units("Pg", [("## Notes", "Pg > Notes"), (long_line, "Pg > Notes")], limit)

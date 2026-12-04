@@ -2,10 +2,10 @@
 """Grade the answers of a saved eval run with an LLM judge.
 
 Usage:
-    uv run judge.py eval/runs/prompt-requirements.json
-    uv run judge.py RUN.json --only progression --show      # print each verdict
-    uv run judge.py RUN.json --save eval/runs/RUN.judged.json
-    uv run judge.py RUN.json --calibrate                    # agreement with hand labels
+    uv run rag judge eval/runs/prompt-requirements.json
+    uv run rag judge RUN.json --only progression --show      # print each verdict
+    uv run rag judge RUN.json --save eval/runs/RUN.judged.json
+    uv run rag judge RUN.json --calibrate                    # agreement with hand labels
 
 eval.py's fact check only tests whether expected words appear in the answer;
 it can't see a wrong claim ("kill a Voodoo Demon in the Jungle Temple") or a
@@ -32,11 +32,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from config import HERE, Progress, add_logging_args, setup_logging
-from search import open_collection
-from llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, request_options
-from pipeline import format_sources
-from signals import REFUSAL  # eval.py's out-of-scope check (§66)
+from .config import HERE, Progress, add_logging_args, setup_logging
+from .search import open_collection
+from .llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, request_options
+from .pipeline import format_sources
+from .signals import REFUSAL  # eval.py's out-of-scope check (§66)
 
 log = logging.getLogger("rag.judge")
 

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import agent
+from terraria_rag import agent
 
 
 class FakeSearcher:

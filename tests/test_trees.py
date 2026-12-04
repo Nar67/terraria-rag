@@ -1,4 +1,4 @@
-from trees import as_text, build, crafting_recipes, raw_materials
+from terraria_rag.trees import as_text, build, crafting_recipes, raw_materials
 
 
 def recipe(result, ingredients, station="Work Bench", amount="1", page=None):
@@ -42,7 +42,7 @@ def test_depth_limit_and_text():
 
 
 def test_graph_keeps_alternatives_and_stops_at_depth():
-    from trees import graph
+    from terraria_rag.trees import graph
     recipes = {**RECIPES, "Gem": [recipe("Gem", [("Dust", 5)], "Furnace"), recipe("Gem", [("Shard", 2)], "Anvil")]}
     g = graph("Sword", recipes)
     assert [r["ingredients"] for r in g["Gem"]["recipes"]] == [[["Dust", 5]], [["Shard", 2]]]
@@ -53,14 +53,14 @@ def test_graph_keeps_alternatives_and_stops_at_depth():
 def test_page_embeds_the_data_safely():
     import json
     import re
-    from trees import as_html
+    from terraria_rag.trees import as_html
     page = as_html("Sword", {**RECIPES, "Sword": [recipe("Sword", [("</script><b>x", 1)], "Anvil")]})
     blob = re.search(r"<script type='application/json' id='data'>(.*?)</script>", page, re.S)[1]
     assert json.loads(blob)["root"] == "Sword" and "</script><b>" not in blob
 
 
 def test_item_finder_whole_words_longest_known_name_first():
-    from trees import ItemFinder
+    from terraria_rag.trees import ItemFinder
     recipes = {**RECIPES, "Iron Bar": [recipe("Iron Bar", [("Ore", 3)], "Furnace")],
                "Music Box (Jungle)": [recipe("Music Box (Jungle)", [("Gel", 1)])]}
     find = ItemFinder(recipes, other_names=["Sword Statue"])
@@ -75,13 +75,13 @@ def test_item_finder_whole_words_longest_known_name_first():
 
 
 def test_item_id_names():
-    from trees import item_id_names
+    from terraria_rag.trees import item_id_names
     text = "Item IDs > ID list\nID | Name | Internal name\n463 | Chest Statue | ChestStatue\n6171 | Bejeweled Staff (unobtainable) | B\n"
     assert item_id_names([text]) == {"Chest Statue", "Bejeweled Staff"}
 
 
 def test_icons_point_at_saved_sprites_only(tmp_path, monkeypatch):
-    import trees
+    from terraria_rag import trees
     monkeypatch.setattr(trees, "SPRITES_DIR", tmp_path)
     monkeypatch.setattr(trees, "_ICONS", {"Soul of Fright": "https://w/images/Soul_of_Fright.gif",
                                           "Night's Edge": "https://w/images/Night%27s_Edge.png",
@@ -95,7 +95,7 @@ def test_icons_point_at_saved_sprites_only(tmp_path, monkeypatch):
 
 
 def test_sprites_todo_skips_saved_and_missing(tmp_path, monkeypatch):
-    import sprites
+    from terraria_rag import sprites
     monkeypatch.setattr(sprites, "SPRITES_DIR", tmp_path)
     urls = {"Sword": "https://w/images/Sword.png", "Bar": "https://w/images/Bar.png",
             "Ore": "https://w/images/Ore.png", "Gem": "https://w/images/Gem.png", "Gel": None}
@@ -110,7 +110,7 @@ def test_sprites_todo_skips_saved_and_missing(tmp_path, monkeypatch):
 
 def test_drops_say_who_drops_an_uncrafted_item(tmp_path):
     import json
-    from trees import graph, load_drops
+    from terraria_rag.trees import graph, load_drops
     facts = tmp_path / "facts.json"
     row = lambda item, rate, bag=False, q="1": {"item": item, "quantity": q, "condition": None, "rate": rate,
                                                "group": None, "from_treasure_bag": bag}
@@ -133,7 +133,7 @@ def test_drops_say_who_drops_an_uncrafted_item(tmp_path):
 
 
 def test_rate_percent_and_station_names():
-    from trees import _percent, station_names
+    from terraria_rag.trees import _percent, station_names
     assert _percent("1/7 (14.29%)") == 14.29 and _percent("25%") == 25 and _percent("1/4") == 25 and _percent("?") == 0
     assert station_names("Iron Anvil or Lead Anvil") == ["Iron Anvil", "Lead Anvil"]
     assert station_names("Heavy Assembler (Desktop, Console and Mobile versions) and Ecto Mist") == ["Heavy Assembler", "Ecto Mist"]
@@ -142,7 +142,7 @@ def test_rate_percent_and_station_names():
 
 def test_obtained_prefers_the_items_own_page(tmp_path):
     import json
-    from trees import load_obtained
+    from terraria_rag.trees import load_obtained
     facts = tmp_path / "facts.json"
     facts.write_text(json.dumps({
         "npcs": [{"name": "Demon Eye", "url": "u", "drops": [
@@ -167,7 +167,7 @@ def test_obtained_prefers_the_items_own_page(tmp_path):
 
 def test_shops_cheapest_first_and_on_any_item(tmp_path):
     import json
-    from trees import _copper, graph, load_shops
+    from terraria_rag.trees import _copper, graph, load_shops
     facts = tmp_path / "facts.json"
     row = lambda item, seller, cost: {"item": item, "seller": seller, "cost": cost, "availability": None, "section": None}
     facts.write_text(json.dumps({"shops": [row("Torch", "Merchant", "1 Silver 50 Copper"), row("Torch", "Wizard", "1 Gold"),

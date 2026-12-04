@@ -1,6 +1,6 @@
 import pytest
 
-from citecheck import cited_sentences, corrected_share
+from terraria_rag.citecheck import cited_sentences, corrected_share
 
 
 def test_cited_sentences():
@@ -25,7 +25,7 @@ def test_corrected_share(observed, sens, spec, expected):
 
 from types import SimpleNamespace  # noqa: E402
 
-import citecheck  # noqa: E402
+from terraria_rag import citecheck  # noqa: E402
 
 SOURCES = [{"kind": "content", "url": "u", "text": "King Slime\nKing Slime drops the Royal Gel."}]
 GOOD = '{"quote": "King Slime drops the Royal Gel.", "missing": "none", "verdict": "supported"}'
@@ -57,5 +57,5 @@ def test_check_retries_a_cut_off_verdict(replies, verdict, calls):
 
 
 def citecheck_retry_temperature():
-    from judge import RETRY_TEMPERATURE
+    from terraria_rag.judge import RETRY_TEMPERATURE
     return RETRY_TEMPERATURE

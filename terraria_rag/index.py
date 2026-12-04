@@ -2,8 +2,8 @@
 """Build the search indexes from chunks.jsonl (made by chunk.py).
 
 Usage:
-    uv run index.py
-    RAG_SEARCH_INDEX=index-fixed uv run index.py --chunks chunks-fixed.jsonl
+    uv run rag index
+    RAG_SEARCH_INDEX=index-fixed uv run rag index --chunks chunks-fixed.jsonl
 
 Writes two indexes under index/:
 - index/chroma: every chunk embedded with bge-small-en-v1.5 (384 numbers per
@@ -28,9 +28,9 @@ from pathlib import Path
 import bm25s
 from fastembed import TextEmbedding
 
-from config import (BM25_DIR, BM25_META, CHUNKS, EMBED_MODEL, INDEX_DIR, SEARCH_INDEX_DIR, Progress,
+from .config import (BM25_DIR, BM25_META, CHUNKS, EMBED_MODEL, INDEX_DIR, SEARCH_INDEX_DIR, Progress,
                     add_logging_args, setup_logging)
-from search import bm25_tokenize, open_collection
+from .search import bm25_tokenize, open_collection
 
 BATCH = 256  # chunks embedded and stored per step
 
@@ -64,7 +64,7 @@ def check_target(chunks, index_dir, strategy, stored_strategy):
     main_index = index_dir.resolve() == INDEX_DIR.resolve()
     if main_index and not default_chunks:
         return (f"{chunks.name} would replace the main index; give it its own: "
-                f"RAG_SEARCH_INDEX=index-NAME uv run index.py --chunks {chunks.name}")
+                f"RAG_SEARCH_INDEX=index-NAME uv run rag index --chunks {chunks.name}")
     if default_chunks and not main_index:
         return f"{index_dir.name} is not the main index; index {CHUNKS.name} with RAG_SEARCH_INDEX unset"
     if stored_strategy and stored_strategy != strategy:
@@ -146,7 +146,7 @@ def main():
     args = ap.parse_args()
     setup_logging(args)
     if not args.chunks.exists():
-        sys.exit(f"{args.chunks} not found; run: uv run chunk.py")
+        sys.exit(f"{args.chunks} not found; run: uv run rag chunk")
     data = args.chunks.read_bytes()
     records = [json.loads(line) for line in data.decode("utf-8").splitlines()]
     strategy = chunk_strategy(records)

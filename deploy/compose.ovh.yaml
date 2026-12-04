@@ -1,23 +1,23 @@
 # OVH AI Endpoints as the model server, through a key proxy (DEVLOG F.27).
 # Use on top of compose.yaml, the same file on the PC and on the VPS:
 #
-#   podman compose -f compose.yaml -f compose.ovh.yaml up -d key-proxy   # PC: proxy only, for eval.py
-#   podman compose -f compose.yaml -f compose.ovh.yaml up -d             # VPS: proxy + API
+#   podman compose -f deploy/compose.yaml -f deploy/compose.ovh.yaml up -d key-proxy   # PC: proxy only, for evals
+#   podman compose -f deploy/compose.yaml -f deploy/compose.ovh.yaml up -d             # proxy + API
 #
 # The key is the external Podman secret `ovh_ai_key`, created once per machine:
 #   PC:  sh scripts/ovh-secret-setup.sh   (Podman's shell driver reads it from KWallet)
 #   VPS: podman secret create ovh_ai_key -   (paste the key, then Ctrl-D; root-only file store)
 # Only the key-proxy container gets it; the API calls the proxy with no key.
 #
-# eval.py on the PC, against the proxy:
-#   RAG_LLM_URL=http://127.0.0.1:8098/v1 RAG_LLM_MODEL=Qwen3.5-9B RAG_LLM_STRICT=1 uv run eval.py ...
+# Evals on the PC, against the proxy:
+#   RAG_LLM_URL=http://127.0.0.1:8098/v1 RAG_LLM_MODEL=qwen3.6-35b-a3b RAG_LLM_STRICT=1 uv run rag eval ...
 
 services:
   key-proxy:
     image: docker.io/library/caddy:2
     container_name: terraria-key-proxy
     volumes:
-      - ./deploy/key-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - ./key-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z   # relative to deploy/
     secrets:
       - ovh_ai_key
     ports:

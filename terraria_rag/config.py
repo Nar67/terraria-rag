@@ -9,14 +9,20 @@ import logging
 import os
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent  # the project root (the package is terraria_rag/)
 
-TEXT_DIR = HERE / "text"
-CHUNKS = HERE / "chunks.jsonl"
-INDEX_DIR = HERE / "index"
+# Everything generated lives in data/ (DEVLOG §108): the saved wiki pages, their
+# text, the chunks, the index (vectors, BM25, facts, sprites), crafting trees.
+DATA_DIR = HERE / "data"
+HTML_DIR = DATA_DIR / "html"
+TEXT_DIR = DATA_DIR / "text"
+CHUNKS = DATA_DIR / "chunks.jsonl"
+INDEX_DIR = DATA_DIR / "index"
+TREES_DIR = DATA_DIR / "trees"
 # The chunk indexes (vectors + BM25) can live elsewhere, to compare chunking
-# strategies side by side (DEVLOG §67): RAG_SEARCH_INDEX=index-fixed. The fact
-# tables (index/facts.json) come from text/, not from chunks, so they stay.
+# strategies side by side (DEVLOG §67): RAG_SEARCH_INDEX=data/experiments/index-fixed
+# (relative to the project root). The fact tables (index/facts.json) come
+# from text/, not from chunks, so they stay.
 SEARCH_INDEX_DIR = Path(os.environ.get("RAG_SEARCH_INDEX") or INDEX_DIR)
 if not SEARCH_INDEX_DIR.is_absolute():
     SEARCH_INDEX_DIR = HERE / SEARCH_INDEX_DIR

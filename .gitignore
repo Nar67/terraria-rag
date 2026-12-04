@@ -1,15 +1,15 @@
-# Downloaded wiki data (rebuild with: uv run download.py)
-text/
-html/
+# Generated data: wiki pages, text, chunks, indexes, crafting trees
+# (rebuild with: uv run rag download, rag chunk, rag index; DEVLOG §108)
+data/
 download.log
-chunks.jsonl
-chunks-*.jsonl
 
 # Python
 __pycache__/
 *.pyc
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
 
 # Secrets never go in the repo (DEVLOG F.27: the OVH key lives in KWallet / a Podman secret)
 .env*
@@ -17,12 +17,10 @@ venv/
 # Claude Code: personal settings (the shared .claude/settings.json is committed)
 .claude/settings.local.json
 
-# Local notes
+# Local notes, logs and eval runs
 NEXT_STEPS.md
-index/
-index-*/
+logs/
 eval/runs/
-trees/
 
 # Web app (web/)
 web/node_modules/

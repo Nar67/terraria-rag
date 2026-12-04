@@ -2,12 +2,12 @@
 """Answer Terraria questions from the wiki with the local model.
 
 Usage:
-    uv run ask.py "how do I summon the Eye of Cthulhu"
-    uv run ask.py                                  # ask several questions in a row
-    uv run ask.py "Zenith recipe" --show-sources   # also print the retrieved chunks
-    uv run ask.py "Zenith recipe" --dry-run        # print the prompt, call nothing
-    uv run ask.py "best pre-hardmode armor" --think
-    uv run ask.py "Zenith recipe" --one-shot       # one search, no agent (faster)
+    uv run rag ask "how do I summon the Eye of Cthulhu"
+    uv run rag ask                                  # ask several questions in a row
+    uv run rag ask "Zenith recipe" --show-sources   # also print the retrieved chunks
+    uv run rag ask "Zenith recipe" --dry-run        # print the prompt, call nothing
+    uv run rag ask "best pre-hardmode armor" --think
+    uv run rag ask "Zenith recipe" --one-shot       # one search, no agent (faster)
 
 How it works: search.py finds the top chunks (hybrid search); in agent mode
 (the default, agent.py) the model then searches the local index for what is
@@ -40,11 +40,11 @@ import sys
 
 import openai
 
-from config import add_logging_args, setup_logging
-from llm import REASONING_BUDGET, explain, generate, make_client, pick_model
-from pipeline import build_messages, prepare
-from search import Searcher
-from signals import answer_signals, closest_pages  # §57
+from .config import add_logging_args, setup_logging
+from .llm import REASONING_BUDGET, explain, generate, make_client, pick_model
+from .pipeline import build_messages, prepare
+from .search import Searcher
+from .signals import answer_signals, closest_pages  # §57
 
 log = logging.getLogger("rag.ask")
 
@@ -158,7 +158,7 @@ def main():
     setup_logging(args)
 
     searcher = Searcher()
-    from facts import open_factbook
+    from .facts import open_factbook
     book = open_factbook(args.facts)
     client = make_client()
 

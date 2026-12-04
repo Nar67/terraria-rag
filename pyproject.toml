@@ -15,12 +15,23 @@ dependencies = [
     "uvicorn>=0.54.0",
 ]
 
+[project.scripts]
+rag = "terraria_rag.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "terraria_rag"
+module-root = ""
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
-# The scripts live in the project root and import each other by module name.
+# The package is terraria_rag/ in the project root (DEVLOG §108).
 pythonpath = ["."]
 testpaths = ["tests"]

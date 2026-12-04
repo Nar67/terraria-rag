@@ -2,12 +2,12 @@
 """Score retrieval (and optionally answers) on the questions in eval/questions.jsonl.
 
 Usage:
-    uv run eval.py                      # retrieval only, hybrid search, k=8
-    uv run eval.py --mode bm25 -k 5     # compare search modes and depths
-    uv run eval.py --misses             # also list what was retrieved for failures
-    uv run eval.py --only misspelled    # one category, or a question id
-    uv run eval.py --save runs/base.json
-    uv run eval.py --answers            # also ask the model (see ask.py for RAG_LLM_*);
+    uv run rag eval                      # retrieval only, hybrid search, k=8
+    uv run rag eval --mode bm25 -k 5     # compare search modes and depths
+    uv run rag eval --misses             # also list what was retrieved for failures
+    uv run rag eval --only misspelled    # one category, or a question id
+    uv run rag eval --save runs/base.json
+    uv run rag eval --answers            # also ask the model (see ask.py for RAG_LLM_*);
                                         # agent mode (agent.py) unless --one-shot
 
 Retrieval, per answerable question:
@@ -46,10 +46,10 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from config import HERE, SEARCH_INDEX_DIR, Progress, add_logging_args, setup_logging
-from pipeline import for_model, retrieve
-from search import TUNING, Searcher
-from signals import REFUSAL, answer_signals  # shared with ask.py (§57)
+from .config import HERE, SEARCH_INDEX_DIR, Progress, add_logging_args, setup_logging
+from .pipeline import for_model, retrieve
+from .search import TUNING, Searcher
+from .signals import REFUSAL, answer_signals  # shared with ask.py (§57)
 
 log = logging.getLogger("rag.eval")
 
@@ -149,8 +149,8 @@ def ask_model(question, results, client, model, think=None, temperature=None, ma
     temperature None: the model's own setting. max_tokens: output cap including
     reasoning; None uses ask.py's cap. seed: repeatable runs with a sampling model.
     budget: reasoning budget; None uses ask.py's REASONING_BUDGET."""
-    from llm import generate  # only needed with --answers
-    from pipeline import build_messages
+    from .llm import generate  # only needed with --answers
+    from .pipeline import build_messages
 
     result = generate(client, model, build_messages(question, results, lookup), think, temperature, seed, max_tokens,
                       budget=budget)
@@ -250,7 +250,7 @@ def agent_settings(args):
     """The agent options a run really used: agent.py's defaults plus --agent-options."""
     if not args.agent:
         return {}
-    from agent import AGENT_DEFAULTS  # imports the model client: only in agent runs
+    from .agent import AGENT_DEFAULTS  # imports the model client: only in agent runs
     return {**AGENT_DEFAULTS, **args.agent_options}
 
 
@@ -309,11 +309,11 @@ def main():
         args.agent = args.answers
     questions = load_questions(args.questions, args.only)
     searcher = Searcher()
-    from facts import open_factbook
+    from .facts import open_factbook
     book = open_factbook(args.facts)
     client = model = planner = None
     if args.answers or args.agent:
-        from llm import LLM_URL, explain, make_client, pick_model
+        from .llm import LLM_URL, explain, make_client, pick_model
         client = make_client()
         try:
             model = pick_model(client, args.think) if args.answers else None
@@ -365,7 +365,7 @@ def main():
                     None if args.temperature == "model" else float(args.temperature), args.max_tokens, args.seed,
                     args.budget, lookup)
             except Exception as e:
-                from llm import explain
+                from .llm import explain
                 message = explain(e)
                 if message is None:
                     raise

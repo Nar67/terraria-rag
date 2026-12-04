@@ -2,7 +2,7 @@
 """Extract the useful text from saved Terraria Wiki (terraria.wiki.gg) pages.
 
 Usage:
-    python3 extract.py page.html [more.html ...] [-o OUTDIR]
+    uv run rag extract page.html [more.html ...] [-o OUTDIR]
 
 Writes one Markdown file per page: the title, the infobox as "key: value"
 lines, headings, paragraphs, lists and tables (one row per line, cells
@@ -448,7 +448,7 @@ def extract(html):
 
 
 def main():
-    from config import add_logging_args, setup_logging  # only the command line needs it
+    from .config import add_logging_args, setup_logging  # only the command line needs it
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("files", nargs="+", type=Path)

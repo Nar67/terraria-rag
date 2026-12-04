@@ -1,5 +1,5 @@
 # Podman (rootless) + Ollama on the host listening on 127.0.0.1 only (DEVLOG §61):
-#   podman compose -f compose.yaml -f compose.podman-host.yaml up --build
+#   podman compose -f deploy/compose.yaml -f deploy/compose.podman-host.yaml up --build
 # Containers can't see the host's loopback by default. pasta's
 # --map-host-loopback makes 169.254.1.2 inside the container reach the host's
 # 127.0.0.1, so the host's Ollama (and the API's published port) need no change.

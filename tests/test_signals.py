@@ -1,6 +1,6 @@
 import pytest
 
-from signals import answer_signals, closest_pages, status
+from terraria_rag.signals import answer_signals, closest_pages, status
 
 
 @pytest.mark.parametrize("answer, expected", [

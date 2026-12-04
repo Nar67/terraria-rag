@@ -30,7 +30,7 @@ import time
 import openai
 from openai import OpenAI
 
-import obs
+from . import obs
 
 log = logging.getLogger("rag.llm")
 

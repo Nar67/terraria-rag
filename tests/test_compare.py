@@ -1,6 +1,6 @@
 import pytest
 
-from compare import bootstrap_ci, compare, mcnemar_midp, middle_95
+from terraria_rag.compare import bootstrap_ci, compare, mcnemar_midp, middle_95
 
 
 @pytest.mark.parametrize("b, c, p", [

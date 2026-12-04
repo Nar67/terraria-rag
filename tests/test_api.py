@@ -5,7 +5,7 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-import api
+from terraria_rag import api
 
 RESULTS = [
     {"id": "facts:drops:King Slime", "kind": "facts", "title": "King Slime", "url": "https://w/King_Slime",

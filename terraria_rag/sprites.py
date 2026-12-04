@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Download the item sprites the crafting trees show, once, into index/sprites/.
 
-    uv run sprites.py              # every item in the recipes (~4,000, ~1 h at 1 s each)
-    uv run sprites.py --limit 20   # a few, to try
+    uv run rag sprites              # every item in the recipes (~4,000, ~1 h at 1 s each)
+    uv run rag sprites --limit 20   # a few, to try
 
 terraria.wiki.gg refuses images loaded from another site (a foreign Referer
 gets 403, DEVLOG §91), so the tree pages can't link to its sprites; they
@@ -16,9 +16,9 @@ art © Re-Logic.
 import argparse
 import logging
 
-from config import add_logging_args, setup_logging
-from download import Blocked, Fetcher
-from trees import SPRITES_DIR, load_recipes, sprite_file, station_names, wiki_icon_url
+from .config import add_logging_args, setup_logging
+from .download import Blocked, Fetcher
+from .trees import SPRITES_DIR, load_recipes, sprite_file, station_names, wiki_icon_url
 
 log = logging.getLogger("rag.sprites")
 MISSING = SPRITES_DIR / "missing.txt"

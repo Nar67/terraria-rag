@@ -1,6 +1,6 @@
 import pytest
 
-from download import file_name, page_url
+from terraria_rag.download import file_name, page_url
 
 
 @pytest.mark.parametrize("title, url", [
@@ -27,7 +27,7 @@ def test_import_leaves_sys_path_alone():
     import sys
     from pathlib import Path
 
-    code = "import sys; before = list(sys.path); import download; print(sys.path == before)"
+    code = "import sys; before = list(sys.path); from terraria_rag import download; print(sys.path == before)"
     out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent,
                          capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "True"

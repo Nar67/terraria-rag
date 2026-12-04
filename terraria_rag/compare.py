@@ -2,8 +2,8 @@
 """Compare two saved runs question by question, with significance tests.
 
 Usage:
-    uv run compare.py eval/runs/A.judged.json eval/runs/B.judged.json
-    uv run compare.py A.json B.json --list      # also name the questions that changed
+    uv run rag compare eval/runs/A.judged.json eval/runs/B.judged.json
+    uv run rag compare A.json B.json --list      # also name the questions that changed
 
 Works on eval.py --save files and on judge.py --save files (which add the
 judge's verdicts). Questions are paired by id; only ids in both runs count,

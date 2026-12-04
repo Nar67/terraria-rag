@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup
 
-from extract import drop_lines, extract, tidy_parens
+from terraria_rag.extract import drop_lines, extract, tidy_parens
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
@@ -81,7 +81,7 @@ def test_sample_page_keeps_recipe():
 
 
 def test_form_life_is_written_out():
-    from extract import form_life
+    from terraria_rag.extract import form_life
     assert form_life("Classic: 15000/30000 / Expert: 21000/42000") == (
         "Classic: 30000 (this form starts when health falls to 15000) / "
         "Expert: 42000 (this form starts when health falls to 21000)")
@@ -106,7 +106,7 @@ def _td(col, *names, rowspan=1):
 
 
 def test_recipe_lines_repeat_shared_cells_for_their_rows_only():
-    from extract import recipe_lines
+    from terraria_rag.extract import recipe_lines
     table = _recipe_table([
         _td("result", "A") + _td("ingredients", "Wood", rowspan=2) + _td("station", "Iron Anvil", "Lead Anvil", rowspan=3),
         _td("result", "B"),
@@ -123,7 +123,7 @@ def test_recipe_lines_repeat_shared_cells_for_their_rows_only():
 
 def test_recipe_lines_caption_station_fills_rows_without_one():
     """Station pages name the station in the caption; a row's own station wins."""
-    from extract import recipe_lines
+    from terraria_rag.extract import recipe_lines
     table = _recipe_table([
         _td("result", "A") + _td("ingredients", "Wood"),
         _td("result", "B") + _td("ingredients", "Wood") + _td("station", "Sawmill"),
@@ -132,7 +132,7 @@ def test_recipe_lines_caption_station_fills_rows_without_one():
 
 
 def test_recipe_lines_keep_rows_with_a_row_header_or_only_a_result():
-    from extract import recipe_lines
+    from terraria_rag.extract import recipe_lines
     table = _recipe_table([
         "<th>1</th>" + _td("result", "A") + _td("ingredients", "Wood") + _td("station", "Work Bench"),
         _td("result", "B") + '<td class="ingredients"></td>' + _td("station", "Work Bench"),

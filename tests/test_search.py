@@ -1,6 +1,6 @@
 import pytest
 
-from search import normalize, titles_in_query, wants_history
+from terraria_rag.search import normalize, titles_in_query, wants_history
 
 
 @pytest.mark.parametrize("question, history", [
@@ -35,7 +35,7 @@ def test_normalize():
 def fake_searcher(texts):
     """A Searcher without an index: both rankings return the chunks in the given order."""
     from types import SimpleNamespace
-    from search import Searcher
+    from terraria_rag.search import Searcher
     s = Searcher.__new__(Searcher)
     ids = list(texts)
     s.vector_ranking = lambda query, n, history: ids[:n]
@@ -87,7 +87,7 @@ def test_dedup_skips_copied_chunks():
 
 
 def test_part_titles():
-    from search import part_titles
+    from terraria_rag.search import part_titles
     titles = {"Wizard", "Rune Wizard", "Tim", "Eye", "Eye of Cthulhu"}
     assert part_titles("Where can I find the Rune Wizard?", titles) == {"Wizard"}
     assert part_titles("How do I summon the Eye of Cthulhu?", titles) == {"Eye"}
@@ -111,7 +111,7 @@ def test_pages_named_only_as_part_of_the_asked_title_are_demoted():
 
 def test_spelling_fixes_unknown_words_including_swapped_letters():
     from types import SimpleNamespace
-    from search import Searcher, bm25_tokenize
+    from terraria_rag.search import Searcher, bm25_tokenize
     s = Searcher.__new__(Searcher)
     s.title_words = ["plantera", "zenith"]
     s.title_word_set = set(s.title_words)

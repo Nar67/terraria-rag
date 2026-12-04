@@ -1,6 +1,6 @@
 """HTTP API for terraria-rag (FastAPI). Same pipeline as ask.py (DEVLOG §59).
 
-    uv run uvicorn api:app --host 127.0.0.1 --port 8000
+    uv run rag serve                       # = uvicorn terraria_rag.api:app --host 127.0.0.1 --port 8000
     curl -s localhost:8000/v1/ask -H 'content-type: application/json' \\
          -d '{"question": "How do I summon the Eye of Cthulhu?"}'
 
@@ -66,15 +66,15 @@ from starlette.datastructures import MutableHeaders
 
 import contextvars
 
-import obs
-from llm import LLM_URL, explain, generate, make_client, pick_model
-from pipeline import build_messages, prepare
-from signals import answer_signals, closest_pages
-import trees
-from trees import (MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_obtained,
+from . import obs
+from .llm import LLM_URL, explain, generate, make_client, pick_model
+from .pipeline import build_messages, prepare
+from .signals import answer_signals, closest_pages
+from . import trees
+from .trees import (MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_obtained,
                    load_recipes, load_shops, raw_materials)
 
-WEB_DIST = Path(__file__).resolve().parent / "web" / "dist"
+WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
 # Answers written at once (RAG_API_MAX_PARALLEL, default 1: one local GPU) and
 # how long a request waits for a free slot (RAG_API_QUEUE_WAIT seconds).
@@ -304,8 +304,8 @@ state = {}
 def load():
     """Searcher, FactBook and model client; tests put fakes into `state` first."""
     if "searcher" not in state:
-        from facts import open_factbook
-        from search import Searcher
+        from .facts import open_factbook
+        from .search import Searcher
         state["searcher"] = Searcher()
         state["book"] = open_factbook(True)
         state["client"] = make_client()

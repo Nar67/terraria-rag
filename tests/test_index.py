@@ -1,8 +1,8 @@
 """index.py's guard against indexing chunks into the wrong index (DEVLOG §68)."""
 import pytest
 
-from config import CHUNKS, HERE, INDEX_DIR
-from index import check_target, chunk_strategy
+from terraria_rag.config import CHUNKS, HERE, INDEX_DIR
+from terraria_rag.index import check_target, chunk_strategy
 
 
 def test_default_chunks_into_the_main_index():

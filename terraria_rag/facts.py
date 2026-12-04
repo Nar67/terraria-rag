@@ -2,8 +2,8 @@
 """Structured facts from the saved wiki HTML: NPC stats, drops and recipes.
 
 Usage:
-    uv run facts.py                      # build index/facts.json from html/
-    uv run facts.py --page King_Slime    # print what one page parses into
+    uv run rag facts                      # build index/facts.json from html/
+    uv run rag facts --page King_Slime    # print what one page parses into
 
 Why: the slowest and most error-prone answers are the ones where the model
 has to untangle tables with a column per difficulty (drops, health) or
@@ -35,12 +35,12 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from config import HERE, INDEX_DIR, TEXT_DIR, add_logging_args, setup_logging
-from download import page_url
+from .config import HERE, HTML_DIR, INDEX_DIR, TEXT_DIR, add_logging_args, setup_logging
+from .download import page_url
 
 log = logging.getLogger("rag.facts")
 
-HTML_DIR = HERE / "html"
+# HTML_DIR (config): data/html, the saved wiki pages
 FACTS = INDEX_DIR / "facts.json"
 MODES = ("classic", "expert", "master")
 
@@ -521,7 +521,7 @@ class FactBook:
 
     def __init__(self, path=FACTS):
         if not path.exists():
-            raise FileNotFoundError(f"{path} is missing: run `uv run facts.py` first")
+            raise FileNotFoundError(f"{path} is missing: run `uv run rag facts` first")
         data = json.loads(path.read_text(encoding="utf-8"))
         self.npcs, self.recipes = {}, {}
         for npc in data["npcs"]:  # by page (all forms of a boss) and by infobox name

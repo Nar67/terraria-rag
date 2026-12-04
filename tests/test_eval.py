@@ -1,6 +1,6 @@
 import pytest
 
-from eval import fact_found, hits_target, score_answer, score_retrieval
+from terraria_rag.eval import fact_found, hits_target, score_answer, score_retrieval
 
 QUESTION = {
     "pages": ["Guide:Class setups"],
@@ -65,7 +65,7 @@ def test_fact_found(fact, answer, found):
 
 
 def test_progress_prefix():
-    from config import Progress
+    from terraria_rag.config import Progress
     p = Progress(4)
     clock = iter([60, 120, 180, 240])  # one item per minute
     p.started, p._time = 0, lambda: next(clock)
