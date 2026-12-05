@@ -16,6 +16,9 @@ scheduling the container and pulling the 2 GB image.
 
 ## 1. Build and push the image (PC, you)
 
+Shortcut once the app exists: `scripts/aideploy-push.sh` runs this step and
+step 6, then visits the site and checks that the new image is the one running.
+
 The image holds code and the wiki index (CC BY-NC-SA), no secrets. It lives in
 a **private** GHCR package. Pushing needs a GitHub token with `write:packages`
 (`podman login` asks for it without echoing).
