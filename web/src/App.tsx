@@ -81,6 +81,21 @@ export default function App() {
       <footer hidden={tab === 'tree'}>
         Answers from the <a href="https://terraria.wiki.gg" target="_blank" rel="noreferrer">Terraria Wiki</a> with
         an open-weight model · wiki content CC BY-NC-SA 4.0 · game art © Re-Logic
+        <details className="privacy">
+          <summary>Privacy</summary>
+          <ul>
+            <li>Your question is sent, with the wiki excerpts found for it, to the language model that
+              writes the answer (on this public site: OVHcloud AI Endpoints, in the EU).</li>
+            <li>This site doesn't store your questions. Its logs keep only counts and timings (how
+              many answers, how long they took, how many tokens they used), any thumbs-up/down you
+              give, and, for rate limits and abuse, a hash of your IP address whose salt changes
+              every day.</li>
+            <li>The hosting provider's access log records your IP address and the pages you open,
+              but not your questions.</li>
+            <li>Your settings and recent questions stay in this browser (local storage). No cookies,
+              no analytics, no trackers.</li>
+          </ul>
+        </details>
       </footer>
     </div>
   )
