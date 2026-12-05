@@ -94,7 +94,9 @@ def test_logs_follow_one_answer_across_streams(api):
     kinds = {c["rag.call_kind"] for c in calls}
     assert {"planner", "answer"} <= kinds
     assert all(c["cost_usd"] is not None and c["cost_usd"] > 0 for c in calls)  # prices from the server's /v1/models
-    http = [e for e in api.log("metrics") if e["event"] == "http" and e["request_id"] == rid]
+    # the http line is written when the response ends, after the answer line
+    # (and after the follow-ups call), so wait for it too
+    http = wait_for(lambda: [e for e in api.log("metrics") if e["event"] == "http" and e["request_id"] == rid])
     assert http and http[0]["route"] == "/v1/ask" and http[0]["status"] == 200
     every_line = "".join(json.dumps(e) for s in ("app", "metrics", "usage", "security") for e in api.log(s))
     assert "summons the Eye" not in every_line  # the question is personal data: not logged by default
