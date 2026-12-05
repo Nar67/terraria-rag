@@ -99,7 +99,7 @@ def fix_craft(question, crafted):
     m = CRAFT_QUESTION.match(question)
     if not m or GROUP.search(m[3]) or re.search(r"\b(?:into|from|with|using|without|for|at|in)\b", m[3], re.I):
         return question  # a set or group, or more than an item name ("the Pwnhammer into ...")
-    item = m[3].lower()
+    item = m[3].lower().replace("\u2019", "'").replace("\u2018", "'")  # models write curly apostrophes
     if item in crafted or item.rstrip("s") in crafted or item + "s" in crafted:
         return question
     return f"{m[1]} get {m[2] or ''}{m[3]}?"

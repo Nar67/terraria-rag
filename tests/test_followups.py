@@ -72,6 +72,8 @@ def test_craft_questions_about_uncraftable_things_ask_how_to_get_them():
     assert crafted == {"terra blade", "fossil helmet"}  # a Shimmer transmutation isn't crafting
     fix = lambda q: followups.fix_craft(q, crafted)  # noqa: E731
     assert fix("How do I craft the Terra Blade?") == "How do I craft the Terra Blade?"
+    crafted_quote = followups.crafted_names({"True Night's Edge": [{"station": "Mythril Anvil"}]})
+    assert followups.fix_craft("How do I craft True Night\u2019s Edge?", crafted_quote) == "How do I craft True Night\u2019s Edge?"
     assert fix("How do I craft a Bloody Tear?") == "How do I get a Bloody Tear?"
     assert fix("How to craft Picksaw?") == "How to get Picksaw?"
     assert fix("How do I craft Fossil armor?") == "How do I craft Fossil armor?"  # a set: left alone
