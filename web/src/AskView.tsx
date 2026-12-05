@@ -53,20 +53,27 @@ export function AskView({ settings, onTree }: { settings: Settings; onTree: (ite
   const [compared, setCompared] = useState<{ hybrid: Source[]; dense: Source[] } | Error | null>(null)
   // the agent's searches (with the pages they found) and the reasoning of the last answer
   const [found, setFound] = useState<Pick<Progress, 'searches' | 'reasoning'>>(START)
+  // suggested next questions: null while they're on their way
+  const [followups, setFollowups] = useState<string[] | null>(null)
   const [recent, addRecent] = useRecent()
   const abort = useRef<AbortController | null>(null)
+  const run = useRef(0)  // events of an older question's stream are ignored
   const busy = progress !== null
   const idle = !busy && !answer && !error
 
   async function ask(q: string) {
     q = q.trim()
     if (q.length < 3 || busy) return
+    abort.current?.abort()  // a stream still sending follow-ups
+    const me = ++run.current
+    const current = () => run.current === me
     setQuestion('')
     setAsked(q)
     addRecent(q)
     setAnswer(null)
     setError(null)
     setCompared(null)
+    setFollowups(null)
     let p = START
     const update = (next: Partial<Progress>) => setProgress(p = { ...p, ...next })
     update({})
@@ -77,16 +84,26 @@ export function AskView({ settings, onTree }: { settings: Settings; onTree: (ite
         question: q, k: opts.k, mode: opts.mode, agent: opts.agent,
         think: { default: null, on: true, off: false }[opts.reasoning],
       }, ({ event, data }) => {
+        if (!current()) return
         if (event === 'search') update({ searches: [...p.searches, data], status: `Searching: ${data.query}` })
         else if (event === 'sources') update({ status: `Reading ${data.sources.length} wiki excerpts…` })
         else if (event === 'reasoning') update({ reasoning: p.reasoning + data.text, status: 'Thinking…' })
         else if (event === 'answer') update({ text: p.text + data.text, status: 'Writing…' })
-        else if (event === 'done') setAnswer(data)
+        else if (event === 'done') {
+          // show the answer now: the follow-ups come a moment later
+          setAnswer(data)
+          setFound({ searches: p.searches, reasoning: p.reasoning })
+          setProgress(null)
+        }
+        else if (event === 'followups') setFollowups(data.questions)
         else if (event === 'error') setError(`${data.status}: ${data.detail}`)
       }, abort.current.signal)
     } catch (e) {
+      if (!current()) return
       setError((e as Error).name === 'AbortError' ? 'Stopped.' : (e as Error).message)
     }
+    if (!current()) return
+    setFollowups(f => f ?? [])
     setProgress(null)
     if (opts.compare) {
       Promise.all([search(q, opts.k, 'hybrid'), search(q, opts.k, 'vector')])
@@ -155,7 +172,8 @@ export function AskView({ settings, onTree }: { settings: Settings; onTree: (ite
       {error && <div className="card error">{error}</div>}
 
       {answer && <AnswerCard answer={answer} agent={settings.agent} onTree={onTree}
-                             searches={found.searches} reasoning={found.reasoning} />}
+                             searches={found.searches} reasoning={found.reasoning}
+                             followups={followups} onAsk={ask} />}
 
       {compared && (
         <section className="card">
@@ -195,12 +213,32 @@ function Feedback({ requestId }: { requestId: string }) {
   )
 }
 
-function AnswerCard({ answer, agent, onTree, searches, reasoning }: {
+/** Suggested next questions under an answer; a click asks one. */
+function FollowUps({ questions, onAsk }: { questions: string[] | null; onAsk: (q: string) => void }) {
+  if (questions === null) {
+    return <div className="followups loading" aria-hidden="true"><span className="meta">Suggesting follow-ups…</span></div>
+  }
+  if (questions.length === 0) return null
+  return (
+    <nav className="followups" aria-label="Follow-up questions">
+      <span className="meta">Ask next</span>
+      {questions.map(q => (
+        <button key={q} type="button" className="chip followup" onClick={() => onAsk(q)}>
+          <Icon name="send" size={13} /> {q}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+function AnswerCard({ answer, agent, onTree, searches, reasoning, followups, onAsk }: {
   answer: Answer
   agent: boolean
   onTree: (item: string) => void
   searches: { query: string; pages: string[] }[]
   reasoning: string
+  followups: string[] | null
+  onAsk: (q: string) => void
 }) {
   const status = STATUS[answer.status]
   const sig = answer.signals
@@ -230,6 +268,7 @@ function AnswerCard({ answer, agent, onTree, searches, reasoning }: {
             ))}
           </div>
         )}
+        {answer.status !== 'not_found' && <FollowUps questions={followups ?? (answer.followups.length ? answer.followups : null)} onAsk={onAsk} />}
         {answer.request_id && <Feedback key={answer.request_id} requestId={answer.request_id} />}
       </article>
 

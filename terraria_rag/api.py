@@ -13,7 +13,9 @@ Endpoints:
 - POST /v1/ask/stream the same answer as Server-Sent Events, as it is written:
                       "search" (each agent search), "sources", "reasoning"
                       and "answer" (text as it comes), then "done" with the
-                      /v1/ask JSON, or "error" with status and detail
+                      /v1/ask JSON, or "error" with status and detail; after
+                      "done", "followups" with suggested next questions
+                      (followups.py; in /v1/ask they are in the JSON)
 - POST /v1/search     the sources only, no model (compare search modes)
 - GET  /v1/tree/{item} an item's crafting tree down to raw materials (JSON,
                       or ?format=html for the drawn page; trees.py)
@@ -67,6 +69,7 @@ from starlette.datastructures import MutableHeaders
 import contextvars
 
 from . import metrics, obs
+from .followups import crafted_names, suggest as suggest_followups
 from .llm import LLM_URL, explain, generate, make_client, pick_model
 from .pipeline import build_messages, prepare
 from .signals import answer_signals, closest_pages
@@ -222,6 +225,8 @@ class AskRequest(BaseModel):
     mode: Literal["hybrid", "vector", "bm25"] = Field("hybrid", description="search: hybrid (default), dense-only or keyword-only")
     agent: bool = Field(True, description="the model searches the local index for what is missing (agent.py); "
                                           "false = one search with the question (faster)")
+    followups: bool = Field(True, description="suggest up to 3 next questions after the answer (one short extra "
+                                              "model call; not for 'not found' answers)")
 
 
 class Source(BaseModel):
@@ -282,6 +287,8 @@ class AskResponse(BaseModel):
                                                      "(GET /v1/tree/{item}) in the answer")
     crafting_trees: list[str] = Field([], description="the items whose tree answers the question: the recipe "
                                                       "looked up, or an item a crafting question names")
+    followups: list[str] = Field([], description="suggested next questions (streamed: empty here, sent in a "
+                                                 "'followups' event after 'done')")
     request_id: str | None = Field(None, description="this answer's id in the logs; POST /v1/feedback with it")
     license: str = LICENSE
 
@@ -440,12 +447,13 @@ def _source(n, r, cited=False):
     return Source(n=n, title=r["title"], section=r["sections"][-1], url=r["url"], kind=r["kind"], cited=cited)
 
 
-def answer(req, emit=lambda event, data: None, cancelled=None):
+def answer(req, emit=lambda event, data: None, cancelled=None, keep=None):
     """The /v1/ask answer. emit(event, data) is called as it is made: "search"
     for each agent search after the first, "sources" before the model writes,
     "reasoning" and "answer" with text as it comes (used by /v1/ask/stream);
     it may raise Cancelled to stop the answer. `cancelled` (an Event): don't
-    start if it is set once a slot is free.
+    start if it is set once a slot is free. `keep` (a dict) gets the sources
+    as "results", for followups_for.
     Raises HTTPException (404 nothing found, 503 busy or model server down)."""
     s = load()
     started = time.time()
@@ -487,6 +495,8 @@ def answer(req, emit=lambda event, data: None, cancelled=None):
         raise HTTPException(503, model_error(e)) from e
     finally:
         GENERATING.release()
+    if keep is not None:
+        keep["results"] = results
     sig = answer_signals(req.question, results, out["answer"])
     # Metadata only (F.28): ids, scores and counts; the question and the
     # agent's queries (derived from it) only in the opt-in questions stream.
@@ -516,10 +526,28 @@ def _step(found, at):
             "facts": sum(1 for r in found if r.get("kind") == "facts"), "empty": not found}
 
 
+def followups_for(req, response, kept):
+    """Suggested next questions for an answer (followups.py), [] when not
+    wanted, for "not found" answers, or on any model problem."""
+    if not req.followups or response.status == "not_found" or not kept.get("results"):
+        return []
+    s = load()
+    try:
+        model = pick_model(s["client"], think=False)
+    except openai.OpenAIError:
+        return []
+    if "crafted" not in s:
+        s["crafted"] = crafted_names(s["recipes"]) if s.get("recipes") else None
+    return suggest_followups(s["client"], model, req.question, response.answer, kept["results"], s["crafted"])
+
+
 @app.post("/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest, request: Request):
     limit_answers(request)
-    return answer(req)
+    kept = {}
+    response = answer(req, keep=kept)
+    response.followups = followups_for(req, response, kept)
+    return response
 
 
 def _sse(event, data):
@@ -542,7 +570,12 @@ def ask_stream(req: AskRequest, request: Request):
     def work():
         started = time.monotonic()
         try:
-            events.put(("done", answer(req, emit, cancelled).model_dump()))
+            kept = {}
+            response = answer(req, emit, cancelled, keep=kept)
+            events.put(("done", response.model_dump()))
+            # after "done", so the answer never waits for the suggestions
+            if not cancelled.is_set():
+                events.put(("followups", {"questions": followups_for(req, response, kept)}))
         except Cancelled:
             log.info("client went away: answer stopped")
             obs.emit("metrics", "answer_cancelled", after_s=round(time.monotonic() - started, 3))

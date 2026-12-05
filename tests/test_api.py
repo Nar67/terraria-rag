@@ -151,13 +151,35 @@ def test_ask_stream_sends_searches_sources_text_then_the_same_answer(client, mon
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = sse_events(r)
     kinds = [e for e, _ in events]
-    assert kinds[:3] == ["search", "sources", "reasoning"] and kinds[-1] == "done"
+    assert kinds[:3] == ["search", "sources", "reasoning"] and kinds[-2:] == ["done", "followups"]
     assert events[0][1] == {"query": "Royal Gel", "pages": ["King Slime"]}
     assert "".join(d["text"] for e, d in events if e == "answer").strip() == text
-    done = events[-1][1]
+    done = events[-2][1]
     assert done == client.post("/v1/ask", json={"question": "What does King Slime drop?"}).json() | {
         "seconds": done["seconds"], "request_id": done["request_id"]}
     assert done["request_id"] == r.headers["X-Request-ID"]  # the worker thread kept the request's id
+
+
+def test_followups_come_in_the_json_and_after_done_in_the_stream(client, monkeypatch):
+    answer_with(monkeypatch, "King Slime drops the Royal Gel [1].")
+    calls = []
+
+    def suggest(client_, model, question, answer, results, crafted=None):
+        calls.append((model, question, answer, len(results)))
+        return ["Where do I find King Slime?"]
+    monkeypatch.setattr(api, "suggest_followups", suggest)
+    body = client.post("/v1/ask", json={"question": "What does King Slime drop?"}).json()
+    assert body["followups"] == ["Where do I find King Slime?"]
+    assert calls[-1] == ("qwen-test", "What does King Slime drop?", "King Slime drops the Royal Gel [1].", 3)
+    events = sse_events(client.post("/v1/ask/stream", json={"question": "What does King Slime drop?"}))
+    assert events[-2][0] == "done" and events[-2][1]["followups"] == []
+    assert events[-1] == ("followups", {"questions": ["Where do I find King Slime?"]})
+    # not wanted, or a "not found" answer: no extra model call
+    n = len(calls)
+    assert client.post("/v1/ask", json={"question": "What does King Slime drop?", "followups": False}).json()["followups"] == []
+    answer_with(monkeypatch, "The provided wiki excerpts don't cover the Crystal Dragon.")
+    events = sse_events(client.post("/v1/ask/stream", json={"question": "How do I summon the Crystal Dragon?"}))
+    assert events[-1] == ("followups", {"questions": []}) and len(calls) == n
 
 
 def test_ask_stream_reports_errors_as_events(client, monkeypatch):

@@ -51,10 +51,10 @@ def test_streamed_agent_answer_end_to_end(api, fake_llm):
     assert status == 200 and headers["Content-Type"].startswith("text/event-stream")
     events = sse(body)
     kinds = [e for e, _ in events]
-    assert kinds[0] == "search" and kinds[-1] == "done"
+    assert kinds[0] == "search" and kinds[-2:] == ["done", "followups"]
     assert kinds.index("sources") < kinds.index("reasoning") < kinds.index("answer")
     assert events[0][1]["query"] == "Suspicious Looking Eye"  # the planner's search ran on the real index
-    done = events[-1][1]
+    done = events[-2][1]
     streamed = "".join(d["text"] for e, d in events if e == "answer").strip()
     assert done["answer"] == streamed and done["answer"].endswith("[1].")
     assert done["status"] == "answered" and done["sources"][0]["cited"]
@@ -152,6 +152,17 @@ def test_metrics_count_real_answers_and_hide_from_proxied_requests(api):
     except urllib.error.HTTPError as e:
         code = e.code
     assert code == 404
+
+
+def test_streamed_answer_ends_with_followups_from_the_model(api, fake_llm):
+    status, _, body = api.post("/v1/ask/stream", {"question": QUESTION})
+    events = sse(body)
+    assert status == 200 and [e for e, _ in events][-2:] == ["done", "followups"]
+    assert events[-1][1] == {"questions": ["Where do I find a Lens?", "What drops the Suspicious Looking Eye?"]}
+    asks = [r for r in fake_llm.chat_requests() if "suggest follow-up questions" in r["messages"][0]["content"]]
+    assert asks and asks[-1]["temperature"] == 0 and asks[-1]["reasoning_effort"] == "none"
+    calls = wait_for(lambda: [e for e in api.log("usage") if e["rag.call_kind"] == "followups"])
+    assert calls and calls[-1]["gen_ai.usage.input_tokens"] is not None  # metered like every call
 
 
 def test_search_needs_no_model(api, fake_llm):

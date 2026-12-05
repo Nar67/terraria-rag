@@ -33,6 +33,7 @@ export interface Answer {
   cut_off: boolean
   items: ItemMention[]
   crafting_trees: string[]
+  followups: string[]
   request_id?: string | null
   license: string
 }
@@ -59,6 +60,7 @@ export type StreamEvent =
   | { event: 'reasoning'; data: { text: string } }
   | { event: 'answer'; data: { text: string } }
   | { event: 'done'; data: Answer }
+  | { event: 'followups'; data: { questions: string[] } }  // after 'done'
   | { event: 'error'; data: { status: number; detail: string } }
 
 async function check(r: Response): Promise<Response> {

@@ -163,6 +163,14 @@ input[type='range'] { accent-color: var(--gold); width: 100%; }
 .recent-label { display: inline-flex; align-items: center; gap: .3rem; color: var(--faint); font-size: .8rem; margin-right: .2rem; }
 .chip { font-size: .82rem; padding: .3rem .8rem; border-radius: 999px; border: 1px solid var(--line); background: var(--inset); color: var(--muted); }
 .chip:hover { color: var(--text); border-color: var(--line-strong); }
+.followups { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: 1rem; }
+.followups .meta { margin-right: .2rem; }
+.followups.loading .meta { animation: pulse 1.4s ease-in-out infinite; }
+.chip.followup { display: inline-flex; align-items: center; gap: .35rem; text-align: left; color: var(--text); }
+.chip.followup svg { color: var(--gold); flex: none; }
+.chip.followup:hover { border-color: var(--gold); background: var(--gold-soft); }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .followups.loading .meta { animation: none; } }
 
 /* ---------- ask: the answer ---------- */
 .question { font-size: 1.35rem; font-weight: 700; line-height: 1.35; margin: 1.6rem 0 .9rem; }

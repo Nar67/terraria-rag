@@ -6,6 +6,7 @@ the way a model would, from what is in the request:
 
 - planner (a request with tools): one `search` call on the first turn, then DONE
 - filter / sufficiency (short non-streamed calls): keep every excerpt / SUFFICIENT
+- follow-ups (the follow-up system prompt): two suggested questions, one per line
 - answer (streamed): some reasoning, then an answer that cites excerpt [1] by
   its page, word by word, with usage in the last chunk
 
@@ -79,6 +80,9 @@ class FakeLLM:
                     return self._json(500, {"message": "upstream exploded"})
                 if body.get("tools"):
                     return self._json(200, _completion(**_plan(body["messages"])))
+                if "suggest follow-up questions" in text:
+                    reply = "Where do I find a Lens?\nWhat drops the Suspicious Looking Eye?\n"
+                    return self._json(200, _completion(content=reply))
                 if not body.get("stream"):
                     reply = "SUFFICIENT" if "INSUFFICIENT" in text else "1, 2, 3"  # sufficiency / filter
                     return self._json(200, _completion(content=reply))
