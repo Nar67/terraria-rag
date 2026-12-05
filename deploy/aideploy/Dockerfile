@@ -2,20 +2,23 @@
 #
 # Built on the main image, with the search index inside (AI Deploy has no
 # disk of its own: writes outside attached storage are lost when the app
-# sleeps). The build context is data/index, not the project root:
+# sleeps). The build context is a slimmed copy of data/index (Chroma's unused
+# full-text tables emptied, 315 -> 169 MB, same search results; DEVLOG §115):
 #
 #   podman build -t terraria-rag:latest .                       # the main image first
-#   podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/index
+#   uv run python scripts/slim_index.py data/index data/aideploy-index
+#   podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/aideploy-index
+#
+# (scripts/aideploy-push.sh does all of this.)
 #
 # AI Deploy runs containers as UID 42420 (not root) on port 8080, linux/amd64.
-# Chroma must write to its index, so the index belongs to that user.
+# Chroma must write to its index, so the index belongs to that user: set
+# while copying, since a chown afterwards would store the index twice.
 # The OVH key comes in at run time as RAG_LLM_KEY (set in the AI Deploy app,
 # never in the image); the app calls AI Endpoints directly, no key proxy.
 FROM localhost/terraria-rag:latest
 
-USER root
-COPY . /app/data/index/
-RUN chown -R 42420:42420 /app/data/index && chmod -R a+rwX /opt/fastembed
+COPY --chown=42420:42420 . /app/data/index/
 
 ENV HOME=/tmp \
     RAG_PUBLIC=1 \
