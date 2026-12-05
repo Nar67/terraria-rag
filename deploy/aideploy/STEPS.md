@@ -72,7 +72,34 @@ ovhai app update <app-id> -e RAG_LLM_KEY=<key>
   - With minimum replicas 0, `ovhai app start` goes straight to STANDBY. The
     first visit wakes it.
 
-## 5. Update to a new image
+## 5. Monitoring and spending alert
+
+**Uptime check.** Don't point an external uptime monitor at the public URL.
+Every check through the gateway counts as a visit, so a check every 5 min keeps
+the app awake permanently (~€48/month instead of ≪ €1). Instead,
+`scripts/aideploy-check.sh <app-id>` asks OVH for the state, which never wakes
+the app, and alerts (notify-send + `logs/aideploy-check.log`) when the app is
+STOPPED or FAILED or the state can't be read. With `--visit` it also makes one
+real visit, waits through the wake-up (up to 4 min), and checks that the model
+server is reachable. It runs from two systemd user timers on the PC:
+
+```sh
+systemctl --user list-timers | grep aideploy   # terraria-aideploy-check (15 min), -visit (daily 10:00)
+journalctl --user -u terraria-aideploy-visit   # or: cat logs/aideploy-check.log
+```
+
+The daily visit costs one wake-up, about 6 min awake (~€0.2/month). The check
+runs only while the PC is on, and the visit timer catches up after boot
+(Persistent=true).
+
+**Spending alert (panel, you).** Public Cloud → your project → **Billing
+control** (Project management) → **Alerts** / "Configure an alert" → set a
+monthly threshold (e.g. €5) and an email address. The app should cost ≪ €1 a
+month, so an alert means it is staying awake (a stuck visitor, a crawler, or a
+monitor hitting the public URL). AI Endpoints usage is billed on the same
+project, so the alert covers token spend too.
+
+## 6. Update to a new image
 
 Push the image again (step 1), then restart the app so it pulls the image:
 `ovhai app stop <app-id>`, then `ovhai app start <app-id>`. It returns to
@@ -81,8 +108,9 @@ yet. To check, call `GET /metrics` from inside the container or look for a
 change you can see on the site. If it still runs the old image, push with a new
 tag and point the app at that tag.
 
-## 6. Take it down
+## 7. Take it down
 
 Stop and delete the app (`ovhai app delete <app-id>` or the panel; a stopped
 app costs nothing but storage), revoke its AI Endpoints key and the
-`read:packages` token.
+`read:packages` token. Turn off the checks:
+`systemctl --user disable --now terraria-aideploy-check.timer terraria-aideploy-visit.timer`.
