@@ -109,9 +109,8 @@ def _fetch_models():
 
 
 def _record_call(kind, model, usage, finish, seconds, complete=True):
-    """One usage event (OpenTelemetry GenAI attribute names where they exist)."""
-    if not obs.enabled("usage"):
-        return
+    """One usage event (OpenTelemetry GenAI attribute names where they exist).
+    Always emitted: /metrics counts it even when no log files are written."""
     tokens_in = getattr(usage, "prompt_tokens", None)
     tokens_out = getattr(usage, "completion_tokens", None)
     details = getattr(usage, "completion_tokens_details", None)

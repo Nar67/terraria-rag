@@ -29,6 +29,8 @@ import threading
 import uuid
 from pathlib import Path
 
+from . import metrics
+
 SCHEMA = 1
 STREAMS = ("app", "metrics", "usage", "security", "questions")
 RETENTION = {"app": 30, "metrics": 90, "usage": 365, "security": 30, "questions": 14}  # days
@@ -108,7 +110,9 @@ def setup(directory=None, questions=None):
 
 
 def emit(stream, event, **fields):
-    """Write one event to a stream (a no-op until setup() ran with a directory)."""
+    """Write one event to a stream (a no-op until setup() ran with a directory),
+    and count it for GET /metrics (metrics.py) in any case."""
+    metrics.observe(stream, event, fields)
     logger = _loggers.get(stream)
     if logger is None or not logger.handlers or isinstance(logger.handlers[0], logging.NullHandler):
         return

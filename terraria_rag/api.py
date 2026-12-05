@@ -59,14 +59,14 @@ from typing import Literal
 import openai
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
 import contextvars
 
-from . import obs
+from . import metrics, obs
 from .llm import LLM_URL, explain, generate, make_client, pick_model
 from .pipeline import build_messages, prepare
 from .signals import answer_signals, closest_pages
@@ -650,6 +650,29 @@ def health():
             "index": {"build": meta.get("build"), "embedding_model": meta.get("model"),
                       "chunks": s["searcher"].collection.count()},
             "model_server": model_server}
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics(request: Request):
+    """Prometheus counters (metrics.py, DEVLOG §111) for monitoring inside the
+    hosting network: OVH AI Deploy scrapes /metrics on the container itself.
+    A request that came through a public proxy (it carries X-Forwarded-For:
+    OVH's gateway, Caddy) gets a 404, so visitors can't read traffic and cost."""
+    if "x-forwarded-for" in request.headers:
+        raise HTTPException(404, "Not Found")
+    return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+class _QuietMetrics(logging.Filter):
+    """Keep the scraper's /metrics requests (twice a second on AI Deploy) out of
+    uvicorn's access log."""
+
+    def filter(self, record):
+        args = record.args if isinstance(record.args, tuple) else ()
+        return not (len(args) >= 3 and str(args[2]).startswith("/metrics"))
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietMetrics())
 
 
 # Item sprites for the tree pages (sprites.py saves them with the index).

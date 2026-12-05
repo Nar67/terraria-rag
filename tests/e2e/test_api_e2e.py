@@ -134,6 +134,26 @@ def test_streamed_model_outage_ends_with_an_error_event(api):
     assert status == 200 and events[-1] == ("error", {"status": 503, "detail": "the model server is unavailable; try again later"})
 
 
+def test_metrics_count_real_answers_and_hide_from_proxied_requests(api):
+    api.post("/v1/ask", {"question": QUESTION})
+    status, headers, body = api.get("/metrics")
+    text = body.decode()
+    assert status == 200 and headers["Content-Type"].startswith("text/plain")
+    answered = [line for line in text.splitlines() if line.startswith('rag_answers_total{model="fake-model",status="answered"}')]
+    assert answered and float(answered[0].split()[-1]) >= 1
+    cost = [line for line in text.splitlines() if line.startswith("rag_llm_cost_usd_total ")]
+    assert float(cost[0].split()[-1]) > 0  # priced from the fake server's /v1/models
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(api.url + "/metrics", headers={"X-Forwarded-For": "203.0.113.9"})
+    try:
+        urllib.request.urlopen(request, timeout=10)
+        code = 200
+    except urllib.error.HTTPError as e:
+        code = e.code
+    assert code == 404
+
+
 def test_search_needs_no_model(api, fake_llm):
     before = len(fake_llm.chat_requests())
     status, _, body = api.post("/v1/search", {"question": QUESTION, "k": 5})
