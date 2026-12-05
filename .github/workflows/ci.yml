@@ -1,8 +1,9 @@
 # Tests and lint on every push and pull request (DEVLOG §117).
-# python: ruff, the unit tests, then the backend end-to-end tests (the real API
+# python: ruff, mypy, the unit tests, then the backend end-to-end tests (the real API
 #         on a demo index built from samples/, with a fake model server; no
 #         model, no key, no data/ download needed).
-# web:    the React app's lint, tests and production build.
+# web:    the React app's lint, tests and production build (tsc -b in strict
+#         mode, then vite).
 name: CI
 
 on:
@@ -32,6 +33,8 @@ jobs:
         run: uv sync --frozen
       - name: Lint
         run: uv run ruff check
+      - name: Type check
+        run: uv run mypy
       - name: Unit tests
         run: uv run pytest
       - name: Cache the embedding model

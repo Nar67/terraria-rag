@@ -51,6 +51,7 @@ import statistics
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
@@ -150,7 +151,8 @@ def fits(header, body, limit):
 
 def pack(header, units, sep, limit):
     """Greedily join units (each of which fits) into as few pieces as fit."""
-    pieces, current = [], []
+    pieces: list[Any] = []
+    current: list[Any] = []
     for unit in units:
         if current and not fits(header, sep.join(current + [unit]), limit):
             pieces.append(sep.join(current))
@@ -241,7 +243,7 @@ def chunk_node(node, limit):
 
 def merge_small(chunks, limit, minimum):
     """Merge neighbours while one of them is small and the result still fits."""
-    merged = []
+    merged: list[Any] = []
     for chunk in chunks:
         if merged:
             prev = merged[-1]
@@ -384,7 +386,9 @@ def semantic_chunks(title, lines, limit, breakpoint):
         distance = 1 - (smooth[:-1] * smooth[1:]).sum(axis=1)
         cut = np.percentile(distance, breakpoint)
         breaks = {i + 1 for i, d in enumerate(distance) if d > cut}
-    chunks, current, sections = [], [], []
+    chunks: list[Any] = []
+    current: list[Any] = []
+    sections: list[Any] = []
     for i, (unit, header) in enumerate(units):
         if current and (i in breaks or not fits(title, "\n".join(current + [unit]), limit)):
             chunks.append(Chunk(list(dict.fromkeys(sections)), compose(title, "\n".join(current))))
@@ -400,7 +404,7 @@ def merge_small_flat(chunks, title, limit, minimum):
     so the title isn't repeated inside a merged chunk."""
     def body(c):
         return c.text[len(title) + 1:]
-    merged = []
+    merged: list[Any] = []
     for chunk in chunks:
         if merged:
             prev = merged[-1]
@@ -439,7 +443,8 @@ def chunk_page(path, limit, minimum, strategy="structure", **options):
         history_chunks = [c for h in history for c in split_tree(h, strategy, limit, minimum, **options)]
     tagged = [("content", c) for c in content_chunks] + [("history", c) for c in history_chunks]
     title = root.path[0]
-    records, used = [], set()
+    records: list[Any] = []
+    used: set[str] = set()
     for i, (kind, chunk) in enumerate(tagged):
         tokens = ntok(chunk.text)
         if tokens > limit:  # cannot happen if the splitting above is right

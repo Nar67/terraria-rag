@@ -57,7 +57,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import openai
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -316,7 +316,7 @@ class TreeResponse(BaseModel):
     raw_materials: dict[str, int]
 
 
-state = {}
+state: dict[str, Any] = {}
 
 
 def load():
@@ -356,7 +356,7 @@ def tree_links(question, results, answer_text, finder):
     """(items, crafting_trees) of an answer (see AskResponse)."""
     if finder is None:
         return [], []
-    first = {}
+    first: dict[str, Any] = {}
     for s, e, item in finder.mentions(answer_text):
         first.setdefault(item, ItemMention(item=item, start=s, end=e))
     items = list(first.values())  # dicts keep insertion order: by first mention
@@ -378,9 +378,11 @@ async def lifespan(app):
     yield
 
 
+# online: no /docs, /redoc or /openapi.json (DEVLOG §93)
+_DOCS_OFF: dict[str, Any] = {"docs_url": None, "redoc_url": None, "openapi_url": None} if PUBLIC else {}
 app = FastAPI(title="terraria-rag", version="1.0",
               description="Answers Terraria questions from the Terraria Wiki with a local model, with citations.",
-              lifespan=lifespan, **({"docs_url": None, "redoc_url": None, "openapi_url": None} if PUBLIC else {}))
+              lifespan=lifespan, **_DOCS_OFF)
 
 
 def _sha256(text):
@@ -474,7 +476,9 @@ def answer(req, emit=lambda event, data: None, cancelled=None, keep=None):
     # The slot covers the agent's searches too: planning them uses the model.
     take_slot()
     queue_wait = time.monotonic() - clock
-    searches, steps, first_token = [], [], {}
+    searches: list[str] = []
+    steps: list[dict[str, Any]] = []
+    first_token: dict[str, float] = {}
 
     def on_search(query, found):
         searches.append(query)
@@ -556,7 +560,7 @@ def followups_for(req, response, kept):
 @app.post("/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest, request: Request):
     limit_answers(request)
-    kept = {}
+    kept: dict[str, Any] = {}
     response = answer(req, keep=kept)
     response.followups = followups_for(req, response, kept)
     return response
@@ -572,7 +576,8 @@ def ask_stream(req: AskRequest, request: Request):
     module docstring). The answer runs in a worker thread, which stops at its
     next event once the client has gone (closing the model server's stream)."""
     limit_answers(request)
-    events, cancelled = queue.Queue(), threading.Event()
+    events: queue.Queue = queue.Queue()
+    cancelled = threading.Event()
 
     def emit(event, data):
         if cancelled.is_set():
@@ -582,7 +587,7 @@ def ask_stream(req: AskRequest, request: Request):
     def work():
         started = time.monotonic()
         try:
-            kept = {}
+            kept: dict[str, Any] = {}
             response = answer(req, emit, cancelled, keep=kept)
             events.put(("done", response.model_dump()))
             # after "done", so the answer never waits for the suggestions
@@ -664,7 +669,7 @@ def page_list(s):
     """The indexed pages ({"title", "url", "chunks"}, by title), read once."""
     if "pages" not in s:
         got = s["searcher"].collection.get(include=["metadatas"])
-        pages = {}
+        pages: dict[str, Any] = {}
         for m in got["metadatas"]:
             p = pages.setdefault(m["title"], {"title": m["title"], "url": m["url"], "chunks": 0})
             p["chunks"] += 1

@@ -106,15 +106,15 @@ def compare(a, b, list_changes=False):
         changes[name] = (better, worse)
     lines.append(f"\n{'graded':<24}{'n':>4}{'A':>7}{'B':>7}{'B-A':>7}   95% interval of B-A")
     for name, get in GRADED:
-        pairs = [(get(a[i]), get(b[i])) for i in shared]
-        pairs = [(x, y) for x, y in pairs if x is not None and y is not None]
-        if not pairs:
+        values = [(get(a[i]), get(b[i])) for i in shared]
+        values = [(x, y) for x, y in values if x is not None and y is not None]
+        if not values:
             continue
-        diffs = [y - x for x, y in pairs]
+        diffs = [y - x for x, y in values]
         low, high = bootstrap_ci(diffs)
         significant = low > 0 or high < 0
-        lines.append(f"{name:<24}{len(pairs):>4}{statistics.mean(x for x, _ in pairs):>7.2f}"
-                     f"{statistics.mean(y for _, y in pairs):>7.2f}{statistics.mean(diffs):>+7.3f}"
+        lines.append(f"{name:<24}{len(values):>4}{statistics.mean(x for x, _ in values):>7.2f}"
+                     f"{statistics.mean(y for _, y in values):>7.2f}{statistics.mean(diffs):>+7.3f}"
                      f"   [{low:+.3f}, {high:+.3f}]{' *' if significant else ''}")
     if list_changes:
         for name, (better, worse) in changes.items():

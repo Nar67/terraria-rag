@@ -32,6 +32,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from bs4 import BeautifulSoup
 
@@ -72,7 +73,7 @@ def mode_values(cell):
 
     Uses the outermost elements that carry a mode class; a cell without any
     has the same value in every mode."""
-    values = {}
+    values: dict[str, Any] = {}
     for el in cell.find_all(True):
         modes = modes_of(el.get("class"))
         if not modes:
@@ -207,7 +208,7 @@ def amount(el):
 def parse_recipes(soup, page):
     recipes = []
     for table in soup.select("table.recipes"):
-        carried = {}  # column class -> (cell, rows left) for rowspan cells
+        carried: dict[str, Any] = {}  # column class -> (cell, rows left) for rowspan cells
         for row in table.select("tr"):
             own = {next(iter(td.get("class") or ["?"])): td for td in row.find_all("td")}
             cells = dict(own)
@@ -434,8 +435,9 @@ def build(out=None):
     files = sorted(HTML_DIR.glob("*.html.gz"))
     if not files:
         sys.exit(f"no saved HTML in {HTML_DIR} (download.py --keep-html)")
-    facts, recipes = {"npcs": [], "sources": {}, "shops": []}, {}
-    seen = Counter()
+    facts: dict[str, Any] = {"npcs": [], "sources": {}, "shops": []}
+    recipes: dict[tuple, Any] = {}  # (result, amount, ingredients) -> recipe
+    seen: Counter[str] = Counter()
     for n, path in enumerate(files, 1):
         page = path.name.removesuffix(".html.gz")
         parsed = parse_page(gzip.open(path, "rt", encoding="utf-8", errors="replace").read(), page)
@@ -480,8 +482,8 @@ def build(out=None):
     tmp.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
     tmp.replace(out)
     log.info(f"{len(facts['npcs'])} NPC infoboxes, {len(facts['recipes'])} recipes from {len(files)} pages -> {out}")
-    for key, value in seen.items():
-        log.info(f"  {key}: {value}")
+    for what, value in seen.items():
+        log.info(f"  {what}: {value}")
 
 
 # ---------------------------------------------------------------------------
@@ -523,7 +525,8 @@ class FactBook:
         if not path.exists():
             raise FileNotFoundError(f"{path} is missing: run `uv run rag facts` first")
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.npcs, self.recipes = {}, {}
+        self.npcs: dict[str, Any] = {}
+        self.recipes: dict[str, Any] = {}
         for npc in data["npcs"]:  # by page (all forms of a boss) and by infobox name
             if npc["page"].startswith("Guide:"):  # strategy guides repeat the boss infobox
                 continue
@@ -549,7 +552,9 @@ class FactBook:
 
     def names_in(self, question):
         """Known NPC/item names in the question, longest match first, no overlaps."""
-        q, found, taken = question.lower(), [], []
+        q = question.lower()
+        found: list[Any] = []
+        taken: list[Any] = []
         for name in self.names:
             # plural allowed: "Hellstone Bars", "Greater Healing Potions"
             for m in re.finditer(rf"(?<![\w']){re.escape(name)}(?:e?s)?(?![\w])", q):
@@ -787,7 +792,7 @@ def _short_group(group):
 def _compact_drops(box):
     """'- Hook of Dissonance: Classic 33.33%; Expert/Master 50% (bag)': each
     item once, modes with the same chance merged, in first-seen order."""
-    per_item = {}
+    per_item: dict[str, Any] = {}
     for d in box["drops"]:
         name = d["item"] + (f" ({d['quantity']})" if d["quantity"] != "1" else "")
         for m in MODES:
@@ -798,7 +803,7 @@ def _compact_drops(box):
             per_item.setdefault(name, {})[m] = rate + (f" ({', '.join(notes)})" if notes else "")
     lines = []
     for name, rates in per_item.items():
-        merged = {}
+        merged: dict[str, Any] = {}
         for m in MODES:
             if m in rates:
                 merged.setdefault(rates[m], []).append(m.capitalize())

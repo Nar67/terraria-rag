@@ -28,6 +28,7 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
@@ -52,3 +53,16 @@ extend-exclude = ["data", "logs", "eval/runs", "web"]
 select = ["F", "E4", "E7", "E9", "I", "B", "UP"]
 # `l` for "line" in short comprehensions reads fine here
 ignore = ["E741"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["terraria_rag"]
+# check inside functions without annotations too (most of the code); no strict mode
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# no type information published for these
+module = ["bm25s", "bm25s.*", "Stemmer"]
+ignore_missing_imports = true

@@ -13,6 +13,7 @@ import argparse
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
@@ -379,7 +380,7 @@ def walk(container, out, state):
             continue
         if state["skip"]:
             continue
-        classes = el.get("class") or []
+        classes: Any = el.get("class") or []
         if "infobox" in classes:
             out.extend(infobox_lines(el))
             out.append("")

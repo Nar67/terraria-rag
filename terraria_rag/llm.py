@@ -25,6 +25,7 @@ import logging
 import os
 import sys
 import time
+from typing import Any
 
 import openai
 from openai import OpenAI
@@ -238,7 +239,7 @@ def thinking_options(think):
     template flag were ignored through /v1 in testing). None sends nothing."""
     if think is None:
         return {}
-    options = {"chat_template_kwargs": {"enable_thinking": think}}
+    options: dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": think}}
     if not think:
         options["reasoning_effort"] = "none"
     return options
@@ -257,7 +258,7 @@ def request_options(think, temperature=None, seed=None):
     if server_is_ollama():
         return {"extra_body": thinking_options(think) or None, **explicit}
     reasons = think is not False
-    options = dict(SAMPLING[reasons])
+    options: dict[str, Any] = dict(SAMPLING[reasons])
     if LLM_STRICT:
         if think is False:
             options["reasoning_effort"] = NO_THINK_EFFORT

@@ -29,6 +29,7 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, unquote
 
 from .config import HTML_DIR, INDEX_DIR, TREES_DIR
@@ -75,7 +76,7 @@ def load_drops(path=FACTS):
     source and kind (the kill, or its Treasure Bag): the first row the wiki
     lists, which is the current version's. Platform notes are cut from rates.
     The link is the source's own page (facts give bosses their guide page)."""
-    out = defaultdict(dict)
+    out: defaultdict[str, dict] = defaultdict(dict)
     for npc in json.loads(Path(path).read_text(encoding="utf-8"))["npcs"]:
         for d in npc["drops"]:
             key = (npc["name"], bool(d["from_treasure_bag"]))
@@ -96,7 +97,7 @@ def load_sources(path=FACTS):
     facts = json.loads(Path(path).read_text(encoding="utf-8"))
     out = {}
     for item, rows in facts.get("sources", {}).items():
-        found = {}
+        found: dict[str, Any] = {}
         for r in rows:
             name = r["entity"] + (f" ({r['note']})" if r["note"] else "")
             e = found.setdefault(name, {"source": name, "rate": {}, "quantity": r["quantity"], "bag": False,
@@ -216,7 +217,7 @@ def as_text(node, prefix="", last=True, root=True):
     return out
 
 
-_ICONS = {}
+_ICONS: dict[str, Any] = {}
 
 
 def wiki_icon_url(item):
@@ -676,8 +677,9 @@ class ItemFinder:
         self.items = {k for k in recipes if crafting_recipes(k, recipes)}
         known = set(self.items) | set(other_names)
         known |= {i["item"] for rs in recipes.values() for r in rs for i in r["ingredients"]}
-        known = sorted((n for n in known if n), key=len, reverse=True)
-        body = r"(?<![\w'-])(" + "|".join(map(re.escape, known)) + r")(?:e?s)?(?![\w'-])" if known else r"(?!)"
+        longest_first = sorted((n for n in known if n), key=len, reverse=True)
+        body = (r"(?<![\w'-])(" + "|".join(map(re.escape, longest_first)) + r")(?:e?s)?(?![\w'-])"
+                if longest_first else r"(?!)")
         self._exact, self._folded = re.compile(body), re.compile(body, re.I)
         self._lower = {n.lower(): n for n in self.items}
 

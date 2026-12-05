@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import sys
+from typing import Any
 
 import bm25s
 import chromadb
@@ -224,7 +225,7 @@ class Searcher:
     def reranker(self, name):
         """A cross-encoder (fastembed, ONNX on the CPU), loaded on first use."""
         if not hasattr(self, "_rerankers"):
-            self._rerankers = {}
+            self._rerankers: dict[str, Any] = {}
         if name not in self._rerankers:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
             self._rerankers[name] = TextCrossEncoder(name)
@@ -279,7 +280,8 @@ class Searcher:
             rankings["bm25"] = self.bm25_ranking(query, pool, include_history)
         weights = {"vector": vector_weight, "bm25": 1.0}
 
-        scores, ranks = {}, {}
+        scores: dict[str, float] = {}
+        ranks: dict[str, Any] = {}
         for name, ids in rankings.items():
             for rank, cid in enumerate(ids, 1):
                 scores[cid] = scores.get(cid, 0.0) + weights[name] / (RRF_K + rank)
@@ -312,21 +314,22 @@ class Searcher:
                 if all(sec.rsplit(" > ", 1)[-1] == "Trivia" for sec in sections):
                     scores[cid] *= trivia_weight
 
-        order = sorted(scores, key=scores.get, reverse=True)
+        order = sorted(scores, key=lambda c: scores[c], reverse=True)
         rerank_scores = {}
         if rerank:
             candidates = order[:max(rerank_pool, k)]
             rerank_scores = dict(zip(candidates, self.reranker(rerank).rerank(query, [by_id[c][0] for c in candidates]), strict=True))
-            by_rerank = sorted(candidates, key=rerank_scores.get, reverse=True)
+            by_rerank = sorted(candidates, key=lambda c: rerank_scores[c], reverse=True)
             if rerank_weight is not None:
                 rerank_rank = {cid: rank for rank, cid in enumerate(by_rerank, 1)}
                 blend = {cid: 1 / (RRF_K + rank) + rerank_weight / (RRF_K + rerank_rank[cid])
                          for rank, cid in enumerate(candidates, 1)}
-                by_rerank = sorted(candidates, key=blend.get, reverse=True)
+                by_rerank = sorted(candidates, key=lambda c: blend[c], reverse=True)
             # the rest of the fused order after them, so dedup can still fill k
             order = by_rerank + order[len(candidates):]
         if dedup:
-            picked, kept = [], []
+            picked: list[Any] = []
+            kept: list[Any] = []
             for cid in order:
                 grams = shingles(by_id[cid][0])
                 if not any(is_copy(grams, g, dedup) for g in picked):

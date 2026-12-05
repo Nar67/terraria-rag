@@ -235,6 +235,7 @@ Run these from the project root:
 
 ```sh
 uv run ruff check        # lint
+uv run mypy              # type check (terraria_rag/)
 uv run pytest            # unit tests: extraction, chunking, search, answers, eval logic
 uv run pytest -m e2e     # the real API on a demo index with a fake model server (~15 s)
 cd web && npm test       # web app

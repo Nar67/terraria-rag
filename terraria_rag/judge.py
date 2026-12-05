@@ -31,6 +31,7 @@ import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from .config import HERE, Progress, add_logging_args, setup_logging
 from .llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, request_options
@@ -160,7 +161,7 @@ def judge_one(client, model, question, row, sources, think):
         # Never force JSON while the model reasons: that combination looped
         # for 19-29k tokens and froze the PC. Ask for JSON and parse it instead.
         messages[0]["content"] += "\n\nAfter reasoning, reply with only a JSON object: " + json.dumps(VERDICT_SCHEMA)
-        request = {"max_tokens": MAX_THINKING_TOKENS}
+        request: dict[str, Any] = {"max_tokens": MAX_THINKING_TOKENS}
     else:
         request = {"max_tokens": MAX_VERDICT_TOKENS,
                    "response_format": {"type": "json_schema", "json_schema": {"name": "verdict", "schema": VERDICT_SCHEMA}}}
@@ -277,8 +278,8 @@ def calibrate(rows, run_name):
     Reported per label set: "dev" labels were used to tune the prompt and
     rules, so their agreement is optimistic; "heldout" labels never were."""
     labels = [json.loads(line) for line in LABELS.open(encoding="utf-8")] if LABELS.exists() else []
-    labels = {l["id"]: l for l in labels if l["run"] == run_name}
-    pairs = [(labels[r["id"]], r["judge"]) for r in rows if r["id"] in labels and "error" not in r["judge"]]
+    by_id = {l["id"]: l for l in labels if l["run"] == run_name}
+    pairs = [(by_id[r["id"]], r["judge"]) for r in rows if r["id"] in by_id and "error" not in r["judge"]]
     if not pairs:
         sys.exit(f"no hand labels for run {run_name!r} in {LABELS}")
     for label_set in sorted({l.get("set", "dev") for l, _ in pairs}):
@@ -301,9 +302,9 @@ def main():
     ap.add_argument("--show", action="store_true", help="print each verdict")
     ap.add_argument("--save", type=Path, help="write the run with verdicts added")
     ap.add_argument("--calibrate", action="store_true", help="compare with hand labels in eval/judge-labels.jsonl")
-    think = ap.add_mutually_exclusive_group()
-    think.add_argument("--think", dest="think", action="store_true", default=None, help="let the judge reason first")
-    think.add_argument("--no-think", dest="think", action="store_false", help="no reasoning (default)")
+    think_flags = ap.add_mutually_exclusive_group()
+    think_flags.add_argument("--think", dest="think", action="store_true", default=None, help="let the judge reason first")
+    think_flags.add_argument("--no-think", dest="think", action="store_false", help="no reasoning (default)")
     add_logging_args(ap)
     args = ap.parse_args()
     setup_logging(args)

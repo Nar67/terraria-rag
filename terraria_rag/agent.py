@@ -20,6 +20,7 @@ Used through pipeline.retrieve (ask.py, the API and eval.py; --one-shot /
 import json
 import logging
 import re
+from typing import Any
 
 from .llm import request_options
 from .pipeline import format_sources
@@ -78,7 +79,7 @@ Which of these excerpts give information about "{query}" that the question needs
 
 
 def _fact_tool(name, description, arg):
-    properties = {arg: {"type": "string", "description": "exact wiki page name, e.g. \"King Slime\""}}
+    properties: dict[str, dict[str, Any]] = {arg: {"type": "string", "description": "exact wiki page name, e.g. \"King Slime\""}}
     if name in ("drops", "stats"):
         properties["mode"] = {"type": "string", "enum": ["classic", "expert", "master"],
                               "description": "only this difficulty (leave out for all)"}
@@ -183,7 +184,7 @@ def research(question, searcher, client, model, k=8, history=None, steps=AGENT_S
     else:
         planning = {"v3": AGENT_PROMPT_V3, "v4": AGENT_PROMPT_V4}.get(prompt, AGENT_PROMPT_V1)
         system = planning + (FACT_PROMPT_V1 if facts else "")
-    messages = [{"role": "system", "content": system},
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system},
                 {"role": "user", "content": f"Question: {question}\n\nExcerpts found so far:\n\n{format_sources(results)}"
                                             + (f"\n\nA check found this missing: {missing}" if missing else "")}]
     asked = {question.strip().lower()}

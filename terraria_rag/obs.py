@@ -28,6 +28,7 @@ import secrets
 import threading
 import uuid
 from pathlib import Path
+from typing import Any
 
 from . import metrics
 
@@ -35,11 +36,11 @@ SCHEMA = 1
 STREAMS = ("app", "metrics", "usage", "security", "questions")
 RETENTION = {"app": 30, "metrics": 90, "usage": 365, "security": 30, "questions": 14}  # days
 
-request_id = contextvars.ContextVar("request_id", default=None)
-call_kind = contextvars.ContextVar("call_kind", default=None)  # set by callers: "retry", ...
+request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+call_kind: contextvars.ContextVar[str | None] = contextvars.ContextVar("call_kind", default=None)  # set by callers: "retry", ...
 
-_loggers = {}
-_salt = {"day": None, "key": b""}
+_loggers: dict[str, logging.Logger] = {}
+_salt: dict[str, Any] = {"day": None, "key": b""}
 _salt_lock = threading.Lock()
 
 
@@ -138,7 +139,7 @@ def ip_hash(ip, now=None):
 
 # Prices per token by model, from the server's /v1/models (OVH publishes
 # "pricing": {"prompt", "completion"} in USD per token). None = unknown.
-_prices = {}
+_prices: dict[str, Any] = {}
 _prices_lock = threading.Lock()
 
 

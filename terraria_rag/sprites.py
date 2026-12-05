@@ -15,6 +15,7 @@ art © Re-Logic.
 """
 import argparse
 import logging
+from typing import Any
 
 from .config import add_logging_args, setup_logging
 from .download import Blocked, Fetcher
@@ -34,7 +35,7 @@ def wanted_items(recipes):
 
 def todo(items, missing):
     """(file name, wiki url) of each sprite not saved yet nor known missing, one per file."""
-    out = {}
+    out: dict[str, Any] = {}
     for item in items:
         name = sprite_file(item)
         if name and name not in missing and not (SPRITES_DIR / name).is_file():

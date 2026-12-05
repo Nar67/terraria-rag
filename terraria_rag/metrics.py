@@ -11,7 +11,7 @@ import threading
 from collections import defaultdict
 
 _lock = threading.Lock()
-_counters = defaultdict(float)  # (name, frozenset(labels)) -> value
+_counters: defaultdict[tuple[str, frozenset], float] = defaultdict(float)  # (name, frozenset(labels)) -> value
 
 HELP = {
     "rag_http_requests_total": ("counter", "API requests by route and status"),
