@@ -4,7 +4,8 @@
 #
 #   scripts/aideploy-push.sh [app-id]
 #
-# 1. builds the web app, the main image and the AI Deploy image (index inside)
+# 1. builds the web app, the main image, a slimmed copy of the index
+#    (scripts/slim_index.py) and the AI Deploy image with it inside
 # 2. pushes it to GHCR (asks for the write:packages token if not logged in)
 # 3. restarts the app so it pulls the new image (stop → STOPPED → start)
 # 4. visits the site, waits through the wake-up, and checks that the new
@@ -38,7 +39,9 @@ git diff --quiet HEAD -- terraria_rag web/src || echo "note: uncommitted changes
 step "1/4 build"
 (cd web && npm run build)
 podman build -t terraria-rag:latest .
-podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/index
+uv run python scripts/slim_index.py data/index data/aideploy-index
+podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/aideploy-index
+echo "  image size: $(podman image inspect terraria-rag-aideploy:latest --format '{{.Size}}' | numfmt --to=si)B"
 
 step "2/4 push"
 podman login --get-login ghcr.io >/dev/null 2>&1 || podman login ghcr.io -u Nar67

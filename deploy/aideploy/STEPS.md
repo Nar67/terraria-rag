@@ -25,7 +25,8 @@ a **private** GHCR package. Pushing needs a GitHub token with `write:packages`
 
 ```sh
 podman build -t terraria-rag:latest .
-podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/index
+uv run python scripts/slim_index.py data/index data/aideploy-index   # without Chroma's unused full-text tables
+podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/aideploy-index
 podman login ghcr.io -u Nar67
 podman tag terraria-rag-aideploy:latest ghcr.io/nar67/terraria-rag-aideploy:latest
 podman push ghcr.io/nar67/terraria-rag-aideploy:latest
