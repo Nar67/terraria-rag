@@ -14,6 +14,7 @@ Hybrid search, an agent that looks up what's missing, crafting trees, and an eva
 </p>
 
 <p align="center">
+  <a href="https://github.com/Nar67/terraria-rag/actions/workflows/ci.yml"><img src="https://github.com/Nar67/terraria-rag/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/code-GPL--3.0-111111?style=flat&colorB=c8a23c" alt="Code: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/python-3.12-111111?style=flat&colorB=c8a23c" alt="Python 3.12">
   <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/"><img src="https://img.shields.io/badge/wiki%20content-CC%20BY--NC--SA%204.0-111111?style=flat&colorB=c8a23c" alt="Wiki content: CC BY-NC-SA 4.0"></a>
@@ -233,10 +234,13 @@ Run these from the project root:
 ## Tests
 
 ```sh
+uv run ruff check        # lint
 uv run pytest            # unit tests: extraction, chunking, search, answers, eval logic
 uv run pytest -m e2e     # the real API on a demo index with a fake model server (~15 s)
 cd web && npm test       # web app
 ```
+
+CI ([GitHub Actions](.github/workflows/ci.yml)) runs all of these, plus the web lint and build, on every push.
 
 ## License
 
