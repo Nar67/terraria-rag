@@ -70,6 +70,8 @@ def summarize(directory):
             "cost_usd": round(sum(costs), 4) if costs else None,
             "cost_per_answer_usd": round(sum(costs) / len(answers), 5) if costs and answers else None,
             "refusals": dict(collections.Counter(s["event"] for s in ev["security"])),
+            "mcp_tool_calls": dict(collections.Counter(t["tool"] for t in ev["mcp_tool"])),
+            "mcp_misses": dict(collections.Counter(t["tool"] for t in ev["mcp_tool"] if t["result"] == "miss")),
         }
     return out
 
@@ -97,6 +99,8 @@ def main():
               f"({s['tokens_reasoning']} reasoning)  cost ${s['cost_usd']}  per answer ${s['cost_per_answer_usd']}")
         if s["refusals"]:
             print(f"            refusals {s['refusals']}")
+        if s["mcp_tool_calls"]:
+            print(f"            MCP tool calls {s['mcp_tool_calls']}  misses {s['mcp_misses']}")
 
 
 if __name__ == "__main__":

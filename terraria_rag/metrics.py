@@ -26,6 +26,7 @@ HELP = {
     "rag_llm_cost_usd_total": ("counter", "model cost in USD from the server's price list"),
     "rag_feedback_total": ("counter", "answer feedback by rating"),
     "rag_refusals_total": ("counter", "refused or failed requests by reason (security stream)"),
+    "rag_mcp_tool_calls_total": ("counter", "MCP tool calls by tool and result (hit, miss, refused)"),
 }
 
 
@@ -47,6 +48,8 @@ def observe(stream, event, fields):
         _add("rag_answer_fallback_retries_total", 1 if fields.get("retried_without_reasoning") else 0)
     elif stream == "metrics" and event == "answer_cancelled":
         _add("rag_answers_cancelled_total")
+    elif stream == "metrics" and event == "mcp_tool":
+        _add("rag_mcp_tool_calls_total", tool=fields.get("tool"), result=fields.get("result"))
     elif stream == "metrics" and event == "feedback":
         _add("rag_feedback_total", rating=fields.get("rating"))
     elif stream == "usage" and event == "llm_call":

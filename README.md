@@ -185,6 +185,33 @@ the API writes structured logs (metrics, usage and cost, security), which
 `scripts/logstats.py` summarises. `GET /metrics` serves Prometheus counters
 to scrapers inside the hosting network only.
 
+### Use the wiki index from any model (MCP)
+
+The API also serves the index as [MCP](https://modelcontextprotocol.io) tools
+at `/mcp` (streamable HTTP, `terraria_rag/mcp_server.py`). Any MCP client
+(Claude, Cursor, an agent framework) can then answer Terraria questions with
+its own model, using this project's retrieval:
+
+| Tool | Returns |
+|---|---|
+| `search_wiki` | Hybrid search: wiki excerpts with their URLs, plus infobox facts when the query asks for drops, stats or a recipe |
+| `drops`, `stats` | An enemy's or boss's drops or stats, per difficulty |
+| `recipe`, `crafting_tree` | How an item is crafted; its whole tree down to raw materials |
+| `spawn_conditions`, `progression`, `bosses` | What makes something spawn; what a boss unlocks and what comes next; the boss list |
+
+No tool calls a language model, so a call costs only a search. Each call
+counts against the per-IP search limit and is logged per tool
+(`scripts/logstats.py`, `rag_mcp_tool_calls_total` in `/metrics`). Online,
+requests from a browser origin are refused unless it is listed in
+`RAG_MCP_ORIGINS`. Example for Claude Code:
+
+```bash
+claude mcp add --transport http terraria https://7fcd9f58-f0c2-4091-af8e-34f109e6e0b7.app.gra.ai.cloud.ovh.net/mcp
+```
+
+The live app sleeps when idle, so the first call after a pause can take up to
+a minute while it wakes. Locally, use `http://127.0.0.1:8000/mcp`.
+
 The web app (`web/`, React + TypeScript, Vite) is served at `/` once built.
 For development, `npm run dev` starts a server on :5173 that proxies `/v1` to
 `RAG_API_URL` (default `http://127.0.0.1:8000`). Answers stream in with

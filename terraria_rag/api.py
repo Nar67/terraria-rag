@@ -23,6 +23,9 @@ Endpoints:
 - GET  /v1/documents  indexed wiki pages (title, url, chunk count); ?q= filters
                       by title, ?limit= / ?offset= page through
 - GET  /v1/health     index build and whether the model server answers
+- /mcp                the index as MCP tools for any model (mcp_server.py,
+                      DEVLOG §118): search_wiki, the fact lookups and the
+                      crafting trees; no model calls; streamable HTTP
 Interactive docs (OpenAPI) at /docs. The web app (web/, React) is served at /
 once built (`npm run build` in web/ writes web/dist; DEVLOG §90).
 
@@ -66,11 +69,13 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
+from starlette.routing import Route
 
 from . import metrics, obs, trees
 from .followups import crafted_names
 from .followups import suggest as suggest_followups
 from .llm import LLM_URL, explain, generate, make_client, pick_model
+from .mcp_server import Endpoint, build_server
 from .pipeline import build_messages, prepare
 from .signals import answer_signals, closest_pages
 from .trees import (
@@ -367,6 +372,21 @@ def tree_links(question, results, answer_text, finder):
     return items, [i for i in dict.fromkeys(focus) if i in finder.items]
 
 
+def mcp_limit(request):
+    """An MCP tool call counts as a /v1/search: None if allowed, else why not."""
+    if request is None:
+        return None
+    wait = SEARCH_LIMIT.wait(client_ip(request))
+    if not wait:
+        return None
+    security("rate_limited", request, what="mcp tool calls", retry_after_s=int(wait) + 1)
+    return (f"too many searches; try again in {wait / 60:.0f} min" if wait >= 90
+            else f"too many searches; try again in {wait:.0f} s")
+
+
+MCP = Endpoint(build_server(load, mcp_limit, PUBLIC), PUBLIC)
+
+
 @asynccontextmanager
 async def lifespan(app):
     directory = obs.setup()
@@ -375,7 +395,8 @@ async def lifespan(app):
         log.info(f"structured logs in {directory}")
         obs.emit("app", "startup", public=PUBLIC, max_parallel=MAX_PARALLEL, daily_cap=DAILY_CAP.n,
                  questions_logged=obs.enabled("questions"))
-    yield
+    async with MCP.start():
+        yield
 
 
 # online: no /docs, /redoc or /openapi.json (DEVLOG §93)
@@ -447,7 +468,7 @@ class RequestLog:
         try:
             await self.app(scope, receive, send_with_id)
         finally:
-            if scope["path"].startswith("/v1/"):
+            if scope["path"].startswith(("/v1/", "/mcp")):
                 route = scope["path"] if not scope["path"].startswith("/v1/tree/") else "/v1/tree/{item}"
                 obs.emit("metrics", "http", method=scope["method"], route=route, status=status["code"],
                          duration_s=round(time.monotonic() - started, 3))
@@ -724,6 +745,9 @@ class _QuietMetrics(logging.Filter):
 
 logging.getLogger("uvicorn.access").addFilter(_QuietMetrics())
 
+
+# MCP (mcp_server.py) before the mounts, so the web app's "/" doesn't catch it.
+app.router.routes.append(Route("/mcp", MCP))
 
 # Item sprites for the tree pages (sprites.py saves them with the index).
 if SPRITES_DIR.is_dir():

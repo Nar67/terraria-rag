@@ -9,7 +9,8 @@
 # 2. pushes it to GHCR (asks for the write:packages token if not logged in)
 # 3. restarts the app so it pulls the new image (stop → STOPPED → start)
 # 4. visits the site, waits through the wake-up, and checks that the new
-#    image is live (privacy note in the page) and /metrics stays hidden
+#    image is live (privacy note in the page), /metrics stays hidden and
+#    /mcp answers
 #
 # Run it yourself: Claude's session can't run rootless Podman.
 # Never prints `ovhai app get` in full (the config holds the app's key).
@@ -74,4 +75,7 @@ fi
 code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/metrics")
 [ "$code" = 404 ] && echo "  /metrics hidden from the public (404)" || echo "  WARNING: /metrics answered $code publicly" >&2
 echo "  model server ok: $(curl -s "$URL/v1/health" | jq -r '.model_server.ok')"
+mcp=$(curl -s -o /dev/null -w '%{http_code}' "$URL/mcp" -H 'content-type: application/json' \
+    -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+[ "$mcp" = 200 ] && echo "  /mcp answers (tools/list 200)" || echo "  WARNING: /mcp answered $mcp" >&2
 echo "Done. It falls asleep ~6 min after the last visit."
