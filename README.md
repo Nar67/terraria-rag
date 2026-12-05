@@ -5,11 +5,12 @@
 <h1 align="center">terraria-rag</h1>
 
 <p align="center"><b>Ask anything about Terraria. Get an answer from the Terraria Wiki, with every fact cited.</b><br>
-Hybrid search, an agent that looks up what's missing, crafting trees, and an eval that measures every change.</p>
+Hybrid search, an agent that looks up what's missing, crafting trees, MCP tools for any model, and an eval that measures every change.</p>
 
 <p align="center">
   <a href="https://7fcd9f58-f0c2-4091-af8e-34f109e6e0b7.app.gra.ai.cloud.ovh.net"><b>Try it live</b></a> ·
   <a href="docs/CASE_STUDY.md"><b>Case study</b></a> ·
+  <a href="#use-the-wiki-index-from-any-model-mcp"><b>Use with your model (MCP)</b></a> ·
   <a href="#quick-start"><b>Quick start</b></a>
 </p>
 
@@ -26,7 +27,7 @@ Hybrid search, an agent that looks up what's missing, crafting trees, and an eva
 <p align="center"><sub>A real answer from the local 9B model. Every fact carries the number of the wiki excerpt it came from.</sub></p>
 
 <p align="center">
-  <a href="#why">Why</a> · <a href="#results">Results</a> · <a href="#what-didnt-work">What didn't work</a> · <a href="#how-it-works">How it works</a> · <a href="#quick-start">Quick start</a> · <a href="#commands">Commands</a> · <a href="#api">API</a> · <a href="#containers-and-deployment">Deployment</a> · <a href="#privacy-and-security">Privacy</a> · <a href="#license">License</a>
+  <a href="#why">Why</a> · <a href="#results">Results</a> · <a href="#what-didnt-work">What didn't work</a> · <a href="#how-it-works">How it works</a> · <a href="#quick-start">Quick start</a> · <a href="#commands">Commands</a> · <a href="#api">API</a> · <a href="#use-the-wiki-index-from-any-model-mcp">MCP</a> · <a href="#containers-and-deployment">Deployment</a> · <a href="#privacy-and-security">Privacy</a> · <a href="#license">License</a>
 </p>
 
 ## Why
@@ -50,6 +51,9 @@ keeping it.
 - **Crafting trees.** Any item's full recipe tree down to raw materials, built
   from the wiki's recipe tables, with sprites, drop chances and where each
   material comes from. Item names in answers link to their tree.
+- **Works with your own model.** The search and the fact lookups are also MCP
+  tools at `/mcp`, so Claude, Cursor or any MCP client can answer from the
+  wiki with its own model, at the cost of a search.
 - **Measured, not vibed.** A 141-question golden set, an LLM judge calibrated
   against hand labels, a citation checker, and paired comparisons with
   significance tests. Runs are deterministic at a fixed seed.
@@ -110,7 +114,9 @@ the case study:
    (answered / partial / not found) and support signals.
 
 `terraria_rag/pipeline.py` is the single answer path used by the CLI, the API
-and the eval.
+and the eval. The MCP endpoint (`terraria_rag/mcp_server.py`) offers steps 3
+and 4 as tools, plus the crafting trees, and leaves steps 5 and 6 to the
+client's model.
 
 <p align="center">
   <img src="docs/images/tree.webp" width="820" alt="The crafting tree for the Terra Blade: True Night's Edge and True Excalibur broken down level by level into bars, ores and souls, with a panel listing the raw materials still needed">
@@ -209,8 +215,10 @@ requests from a browser origin are refused unless it is listed in
 claude mcp add --transport http terraria https://7fcd9f58-f0c2-4091-af8e-34f109e6e0b7.app.gra.ai.cloud.ovh.net/mcp
 ```
 
-The live app sleeps when idle, so the first call after a pause can take up to
-a minute while it wakes. Locally, use `http://127.0.0.1:8000/mcp`.
+The live app sleeps when idle. A client that connects while it sleeps gets an
+error at once and shows the server as failed; the app is awake 20–50 s later,
+so reconnect then (in Claude Code: `/mcp`, pick `terraria`, reconnect), or
+open the website first. Locally, use `http://127.0.0.1:8000/mcp`.
 
 The web app (`web/`, React + TypeScript, Vite) is served at `/` once built.
 For development, `npm run dev` starts a server on :5173 that proxies `/v1` to
@@ -240,8 +248,9 @@ Run these from the project root:
 - **Scale to zero on OVH AI Deploy** (how the live demo runs):
   `deploy/aideploy/STEPS.md`. The app sleeps about 6 minutes after the last
   visit, and the first visit after that waits roughly a minute while it
-  wakes up. `scripts/aideploy-push.sh` builds, pushes and rolls out a new
-  image.
+  wakes up (MCP clients get an error meanwhile: reconnect once it is up).
+  `scripts/aideploy-push.sh` builds, pushes and rolls out a new image and
+  checks that the site and `/mcp` answer.
 
 ## Privacy and security
 
@@ -254,6 +263,8 @@ Run these from the project root:
   searches (`RAG_ASK_LIMIT`, default 20 per hour), a daily answer cap
   (`RAG_DAILY_ANSWERS`, default 500),
   generic error messages and a short `/v1/health`, and turns off `/docs`.
+  MCP tool calls count against the search limit, and `/mcp` refuses
+  requests from browser origins not listed in `RAG_MCP_ORIGINS`.
   Security headers (CSP and others) are always on.
 - The model key never sits in the image or the repo. Locally a key proxy
   reads it from a Podman secret.
@@ -263,7 +274,7 @@ Run these from the project root:
 ```sh
 uv run ruff check        # lint
 uv run mypy              # type check (terraria_rag/)
-uv run pytest            # unit tests: extraction, chunking, search, answers, eval logic
+uv run pytest            # unit tests: extraction, chunking, search, answers, MCP tools, eval logic
 uv run pytest -m e2e     # the real API on a demo index with a fake model server (~15 s)
 cd web && npm test       # web app
 ```
