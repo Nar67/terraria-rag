@@ -1,0 +1,88 @@
+# Deploying on OVH AI Deploy with scale to zero (DEVLOG §110, §111)
+
+The site runs as an AI Deploy app that sleeps when nobody visits and wakes up
+on the next visit. Measured (§110): it goes to sleep (STANDBY) 5 min 50 s after
+the last visit; waking up takes 55–85 s, and meanwhile visitors see OVH's
+"Service Booting Up" page, which reloads every 10 s (API clients get a 503 and
+must retry). Warm answers take 8–19 s. You pay €0.066/h for 2 vCPU only while
+it is awake, at least ~6 min per wake-up.
+
+What counts as a visit: only requests through the public gateway. OVH's
+readiness probe (`/v1/health` every 10 s) and its `/metrics` scraper don't keep
+the app awake. Client IPs arrive in X-Forwarded-For, so the per-IP limits work.
+
+The app's own start takes ~2 s locally; almost all the wake-up is OVH
+scheduling the container and pulling the 2 GB image.
+
+## 1. Build and push the image (PC, you)
+
+The image holds code and the wiki index (CC BY-NC-SA), no secrets. It lives in
+a **private** GHCR package. Pushing needs a GitHub token with `write:packages`
+(`podman login` asks for it without echoing).
+
+```sh
+podman build -t terraria-rag:latest .
+podman build -f deploy/aideploy/Dockerfile -t terraria-rag-aideploy:latest data/index
+podman login ghcr.io -u Nar67
+podman tag terraria-rag-aideploy:latest ghcr.io/nar67/terraria-rag-aideploy:latest
+podman push ghcr.io/nar67/terraria-rag-aideploy:latest
+```
+
+## 2. Let OVH pull the private image (once, you)
+
+AI Deploy can't pull a private package until it has a registry login. Without
+one the app fails with `ImagePullBackOff`. The panel's Configuration → Docker
+registries page only lists the shared registry, so add it with the CLI and a
+separate GitHub token that has only `read:packages` (note its expiry date):
+
+```sh
+ovhai registry add ghcr.io -u Nar67 --password-from-stdin
+```
+
+## 3. Create the app (OVHcloud Control Panel, you)
+
+Public Cloud → your project → **AI & Machine Learning** → **AI Deploy** →
+**Deploy an app**:
+
+- Region: **GRA** (next to AI Endpoints).
+- Image: `ghcr.io/nar67/terraria-rag-aideploy:latest`
+- Resources: **CPU**, 2 × ai1-1-cpu (the app uses ~0.7 GB RAM).
+- HTTP port: **8080**.
+- Privacy: **Public** (no token for visitors).
+- Auto-scaling: **enabled**, minimum replicas **0**, maximum **1**, metric CPU,
+  threshold 75 %, scale down after **60 s**, scale to 0 after **300 s**.
+
+The create form has no field for environment variables, and labels are not
+environment variables. Add the AI Endpoints key afterwards with the CLI. Use a
+key made for this app, so you can revoke it on its own:
+
+```sh
+ovhai app update <app-id> -e RAG_LLM_KEY=<key>
+```
+
+## 4. Check it (anyone, no key needed)
+
+- Visit `https://<app-id>.app.gra.ai.cloud.ovh.net/`. If the app is asleep, the
+  booting page shows first and the site appears within ~1–1.5 min.
+- Read the state without printing the configuration (it holds the key):
+  `ovhai app get <app-id> -o json | jq '.status.state'`.
+  RUNNING / SCALING = awake (billed), STANDBY = asleep (not billed).
+- Things that are easy to get wrong:
+  - A **STOPPED** app does not wake up on a visit; it stays down and answers 503.
+  - With minimum replicas 0, `ovhai app start` goes straight to STANDBY. The
+    first visit wakes it.
+
+## 5. Update to a new image
+
+Push the image again (step 1), then restart the app so it pulls the image:
+`ovhai app stop <app-id>`, then `ovhai app start <app-id>`. It returns to
+STANDBY, and the next visit should run the new image. This hasn't been tested
+yet. To check, call `GET /metrics` from inside the container or look for a
+change you can see on the site. If it still runs the old image, push with a new
+tag and point the app at that tag.
+
+## 6. Take it down
+
+Stop and delete the app (`ovhai app delete <app-id>` or the panel; a stopped
+app costs nothing but storage), revoke its AI Endpoints key and the
+`read:packages` token.
