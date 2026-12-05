@@ -121,7 +121,7 @@ export function AskView({ settings, onTree }: { settings: Settings; onTree: (ite
     <form onSubmit={submit} className={`ask-form ${idle ? 'big' : ''}`}>
       <Icon name="search" />
       <input value={question} onChange={e => setQuestion(e.target.value)} maxLength={500} autoFocus
-             placeholder={idle ? 'Ask anything about Terraria…' : 'Ask another question…'} aria-label="Question" />
+             placeholder={idle ? 'Ask about Terraria' : 'Ask another question'} aria-label="Question" />
       {/* separate keys: React must not turn the clicked Stop button into a
           submit button mid-click (the browser would then send the question again) */}
       {busy
@@ -207,8 +207,8 @@ function Feedback({ requestId }: { requestId: string }) {
   return (
     <div className="feedback">
       <span className="meta">Was this helpful?</span>
-      <button type="button" className="pill" onClick={() => rate('up')} aria-label="Helpful">👍</button>
-      <button type="button" className="pill" onClick={() => rate('down')} aria-label="Not helpful">👎</button>
+      <button type="button" className="pill" onClick={() => rate('up')} aria-label="Helpful"><Icon name="up" size={16} /></button>
+      <button type="button" className="pill" onClick={() => rate('down')} aria-label="Not helpful"><Icon name="down" size={16} /></button>
     </div>
   )
 }
