@@ -5,11 +5,9 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-
-from terraria_rag import api
-from terraria_rag import llm
-from terraria_rag import obs
 from test_api import RESULTS, answer_with, client  # noqa: F401  (pytest fixture)
+
+from terraria_rag import api, llm, obs
 
 
 def read(directory, stream):
@@ -138,9 +136,9 @@ def test_every_model_call_is_metered_with_cost(logs, monkeypatch):
     usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100,
                             completion_tokens_details=SimpleNamespace(reasoning_tokens=40))
     reply = SimpleNamespace(usage=usage, choices=[SimpleNamespace(finish_reason="stop")])
-    client, calls = _fake_openai(reply=reply)
-    llm.meter(client)
-    client.chat.completions.create(model="m", messages=[], tools=[{}])
+    fake, calls = _fake_openai(reply=reply)
+    llm.meter(fake)
+    fake.chat.completions.create(model="m", messages=[], tools=[{}])
     (line,) = read(logs, "usage")
     assert line["rag.call_kind"] == "planner" and line["gen_ai.usage.input_tokens"] == 1000
     assert line["rag.usage.reasoning_tokens"] == 40 and line["cost_usd"] == pytest.approx(0.000333)
@@ -153,9 +151,9 @@ def test_streamed_calls_ask_for_usage_and_record_once(logs, monkeypatch):
     usage = SimpleNamespace(prompt_tokens=50, completion_tokens=5, completion_tokens_details=None)
     events = [SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop")], usage=None),
               SimpleNamespace(choices=[], usage=usage)]
-    client, calls = _fake_openai(events=events)
-    llm.meter(client)
-    stream = client.chat.completions.create(model="m", messages=[], stream=True)
+    fake, calls = _fake_openai(events=events)
+    llm.meter(fake)
+    stream = fake.chat.completions.create(model="m", messages=[], stream=True)
     assert calls[0]["stream_options"] == {"include_usage": True}
     list(stream)
     stream.close = lambda: None  # a caller closing after the end must not record twice

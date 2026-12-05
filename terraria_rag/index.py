@@ -28,8 +28,17 @@ from pathlib import Path
 import bm25s
 from fastembed import TextEmbedding
 
-from .config import (BM25_DIR, BM25_META, CHUNKS, EMBED_MODEL, INDEX_DIR, SEARCH_INDEX_DIR, Progress,
-                    add_logging_args, setup_logging)
+from .config import (
+    BM25_DIR,
+    BM25_META,
+    CHUNKS,
+    EMBED_MODEL,
+    INDEX_DIR,
+    SEARCH_INDEX_DIR,
+    Progress,
+    add_logging_args,
+    setup_logging,
+)
 from .search import bm25_tokenize, open_collection
 
 BATCH = 256  # chunks embedded and stored per step

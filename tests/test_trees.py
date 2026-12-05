@@ -53,6 +53,7 @@ def test_graph_keeps_alternatives_and_stops_at_depth():
 def test_page_embeds_the_data_safely():
     import json
     import re
+
     from terraria_rag.trees import as_html
     page = as_html("Sword", {**RECIPES, "Sword": [recipe("Sword", [("</script><b>x", 1)], "Anvil")]})
     blob = re.search(r"<script type='application/json' id='data'>(.*?)</script>", page, re.S)[1]
@@ -110,10 +111,11 @@ def test_sprites_todo_skips_saved_and_missing(tmp_path, monkeypatch):
 
 def test_drops_say_who_drops_an_uncrafted_item(tmp_path):
     import json
+
     from terraria_rag.trees import graph, load_drops
     facts = tmp_path / "facts.json"
-    row = lambda item, rate, bag=False, q="1": {"item": item, "quantity": q, "condition": None, "rate": rate,
-                                               "group": None, "from_treasure_bag": bag}
+    def row(item, rate, bag=False, q="1"):
+        return {"item": item, "quantity": q, "condition": None, "rate": rate, "group": None, "from_treasure_bag": bag}
     facts.write_text(json.dumps({"npcs": [
         {"name": "Mothron", "url": "https://w/Guide:Solar_Eclipse", "drops": [
             row("Ore", {"classic": "25% (Desktop, Console and Mobile versions)", "expert": "43.75%"}),
@@ -142,6 +144,7 @@ def test_rate_percent_and_station_names():
 
 def test_obtained_prefers_the_items_own_page(tmp_path):
     import json
+
     from terraria_rag.trees import load_obtained
     facts = tmp_path / "facts.json"
     facts.write_text(json.dumps({
@@ -167,9 +170,11 @@ def test_obtained_prefers_the_items_own_page(tmp_path):
 
 def test_shops_cheapest_first_and_on_any_item(tmp_path):
     import json
+
     from terraria_rag.trees import _copper, graph, load_shops
     facts = tmp_path / "facts.json"
-    row = lambda item, seller, cost: {"item": item, "seller": seller, "cost": cost, "availability": None, "section": None}
+    def row(item, seller, cost):
+        return {"item": item, "seller": seller, "cost": cost, "availability": None, "section": None}
     facts.write_text(json.dumps({"shops": [row("Torch", "Merchant", "1 Silver 50 Copper"), row("Torch", "Wizard", "1 Gold"),
                                            row("Torch", "Tax Collector", "3 Defender Medals"), row("Gem", "Merchant", "25 Silver")]}))
     shops = load_shops(facts)

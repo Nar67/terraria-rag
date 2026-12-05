@@ -19,7 +19,7 @@ dependencies = [
 rag = "terraria_rag.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.9,<0.12"]
+requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -29,6 +29,7 @@ module-root = ""
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
@@ -40,3 +41,14 @@ testpaths = ["tests"]
 # model (opt-in). The default run leaves both out.
 markers = ["e2e: end-to-end, real API + fake model server", "live: needs a real model server"]
 addopts = "-m 'not e2e and not live'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["data", "logs", "eval/runs", "web"]
+
+[tool.ruff.lint]
+# pyflakes + pycodestyle errors, import order, likely bugs, modern syntax
+select = ["F", "E4", "E7", "E9", "I", "B", "UP"]
+# `l` for "line" in short comprehensions reads fine here
+ignore = ["E741"]

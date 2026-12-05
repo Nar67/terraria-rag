@@ -35,7 +35,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from .config import HERE, HTML_DIR, INDEX_DIR, TEXT_DIR, add_logging_args, setup_logging
+from .config import HTML_DIR, INDEX_DIR, TEXT_DIR, add_logging_args, setup_logging
 from .download import page_url
 
 log = logging.getLogger("rag.facts")

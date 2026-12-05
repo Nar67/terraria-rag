@@ -1,10 +1,10 @@
 """Agent experiment options (§73): search cap, stop on nothing new, replace,
 filter, sufficiency check."""
-import json
 from types import SimpleNamespace
 
-from terraria_rag import agent
 from test_agent import FakeSearcher, tool_call
+
+from terraria_rag import agent
 
 S = agent.SEARCH_K
 

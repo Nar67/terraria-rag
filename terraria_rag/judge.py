@@ -33,9 +33,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from .config import HERE, Progress, add_logging_args, setup_logging
-from .search import open_collection
 from .llm import MAX_THINKING_TOKENS, explain, make_client, pick_model, request_options
 from .pipeline import format_sources
+from .search import open_collection
 from .signals import REFUSAL  # eval.py's out-of-scope check (§66)
 
 log = logging.getLogger("rag.judge")

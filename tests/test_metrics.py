@@ -2,9 +2,9 @@
 import logging
 
 import pytest
+from test_api import answer_with, client  # noqa: F401  (pytest fixture)
 
 from terraria_rag import api, metrics, obs
-from test_api import answer_with, client  # noqa: F401  (pytest fixture)
 
 
 @pytest.fixture(autouse=True)

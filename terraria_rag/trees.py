@@ -25,13 +25,13 @@ import argparse
 import gzip
 import html
 import json
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
-import os
 from urllib.parse import quote, unquote
 
-from .config import HERE, HTML_DIR, INDEX_DIR, TREES_DIR
+from .config import HTML_DIR, INDEX_DIR, TREES_DIR
 
 # HTML_DIR (config): the saved wiki pages (download.py)
 FACTS = INDEX_DIR / "facts.json"

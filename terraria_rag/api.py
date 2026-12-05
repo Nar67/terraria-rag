@@ -45,6 +45,7 @@ start uvicorn with --forwarded-allow-ips set to the proxy's address so the
 limits see the client's IP.
 """
 import base64
+import contextvars
 import hashlib
 import json
 import logging
@@ -66,16 +67,26 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-import contextvars
-
-from . import metrics, obs
-from .followups import crafted_names, suggest as suggest_followups
+from . import metrics, obs, trees
+from .followups import crafted_names
+from .followups import suggest as suggest_followups
 from .llm import LLM_URL, explain, generate, make_client, pick_model
 from .pipeline import build_messages, prepare
 from .signals import answer_signals, closest_pages
-from . import trees
-from .trees import (MAX_DEPTH, SPRITES_DIR, ItemFinder, as_html, build, crafting_recipes, find_item, item_id_names, load_obtained,
-                   load_recipes, load_shops, raw_materials)
+from .trees import (
+    MAX_DEPTH,
+    SPRITES_DIR,
+    ItemFinder,
+    as_html,
+    build,
+    crafting_recipes,
+    find_item,
+    item_id_names,
+    load_obtained,
+    load_recipes,
+    load_shops,
+    raw_materials,
+)
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 LICENSE = "Wiki content: Terraria Wiki contributors, CC BY-NC-SA 4.0"
@@ -516,7 +527,8 @@ def answer(req, emit=lambda event, data: None, cancelled=None, keep=None):
         closest_pages=[Page(**p) for p in closest_pages(results)] if sig["status"] == "not_found" else [],
         lookup=lookup, searches=searches[1:], model=model, seconds=round(time.time() - started, 1),
         budget_forced=out["budget_forced"], cut_off=out["cut_off"], request_id=obs.request_id.get(),
-        **dict(zip(("items", "crafting_trees"), tree_links(req.question, results, out["answer"], item_finder(s)))))
+        **dict(zip(("items", "crafting_trees"), tree_links(req.question, results, out["answer"], item_finder(s)),
+                   strict=True)))
 
 
 def _step(found, at):

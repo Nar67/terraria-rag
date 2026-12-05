@@ -35,6 +35,7 @@ def test_normalize():
 def fake_searcher(texts):
     """A Searcher without an index: both rankings return the chunks in the given order."""
     from types import SimpleNamespace
+
     from terraria_rag.search import Searcher
     s = Searcher.__new__(Searcher)
     ids = list(texts)
@@ -111,6 +112,7 @@ def test_pages_named_only_as_part_of_the_asked_title_are_demoted():
 
 def test_spelling_fixes_unknown_words_including_swapped_letters():
     from types import SimpleNamespace
+
     from terraria_rag.search import Searcher, bm25_tokenize
     s = Searcher.__new__(Searcher)
     s.title_words = ["plantera", "zenith"]

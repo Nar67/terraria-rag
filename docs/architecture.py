@@ -32,7 +32,7 @@ def box(x, y, w, h, title, sub, accent=False):
 
 def arrow(points):
     """A line through `points` with an arrowhead at the last one."""
-    xs, ys = zip(*points)
+    xs, ys = zip(*points, strict=True)
     ax.plot(xs[:-1] + (xs[-1],), ys[:-1] + (ys[-1],), color=LINE, linewidth=1.6, solid_capstyle="butt")
     ax.annotate("", xy=points[-1], xytext=points[-2],
                 arrowprops=dict(arrowstyle="-|>,head_length=0.6,head_width=0.3", color=LINE, linewidth=1.6))
@@ -51,7 +51,7 @@ row1 = [("Wiki HTML", "4,107 pages, saved"), ("extract.py", "HTML to Markdown"),
         ("chunk.py", "17,256 chunks"), ("index.py, facts.py", "vectors, BM25, facts")]
 w1, gap1, y1, h1 = 283, 42, 135, 100
 b1 = [box(43 + i * (w1 + gap1), y1, w1, h1, *t) for i, t in enumerate(row1)]
-for a, b in zip(b1, b1[1:]):
+for a, b in zip(b1, b1[1:], strict=False):
     arrow([(a[0] + a[2], y1 + h1 / 2), (b[0], y1 + h1 / 2)])
 
 # Answer a question
@@ -62,7 +62,7 @@ row2 = [("Question", "CLI, API or dashboard", False), ("search.py", "hybrid, ded
 w2, y2, h2 = 222, 345, 100
 gap2 = (W - 2 * 43 - 5 * w2) / 4
 b2 = [box(43 + i * (w2 + gap2), y2, w2, h2, t, s, acc) for i, (t, s, acc) in enumerate(row2)]
-for a, b in zip(b2, b2[1:]):
+for a, b in zip(b2, b2[1:], strict=False):
     arrow([(a[0] + a[2], y2 + h2 / 2), (b[0], y2 + h2 / 2)])
 # index -> search and facts
 src_x = b1[3][0] + b1[3][2] / 2

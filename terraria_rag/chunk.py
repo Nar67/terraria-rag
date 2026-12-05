@@ -398,7 +398,8 @@ def semantic_chunks(title, lines, limit, breakpoint):
 def merge_small_flat(chunks, title, limit, minimum):
     """merge_small for chunks that start with the title only: join their bodies,
     so the title isn't repeated inside a merged chunk."""
-    body = lambda c: c.text[len(title) + 1:]
+    def body(c):
+        return c.text[len(title) + 1:]
     merged = []
     for chunk in chunks:
         if merged:

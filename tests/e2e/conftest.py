@@ -16,7 +16,6 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-
 from fake_llm import FakeLLM
 
 ROOT = Path(__file__).resolve().parents[2]

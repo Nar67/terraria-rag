@@ -33,8 +33,16 @@ import Stemmer
 from chromadb.config import Settings
 from fastembed import TextEmbedding
 
-from .config import (BM25_DIR, BM25_META, CHROMA_DIR, COLLECTION, EMBED_MODEL, QUERY_PREFIX,
-                    add_logging_args, setup_logging)
+from .config import (
+    BM25_DIR,
+    BM25_META,
+    CHROMA_DIR,
+    COLLECTION,
+    EMBED_MODEL,
+    QUERY_PREFIX,
+    add_logging_args,
+    setup_logging,
+)
 
 log = logging.getLogger("rag.search")
 

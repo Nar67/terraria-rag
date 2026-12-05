@@ -116,8 +116,9 @@ def test_item_names_without_a_link():
     """Cells as on the wiki's list pages (Bathtubs, Dungeon_Bricks, Buckets):
     the item's name only as a span title, next to a version mark, an amount,
     a version note that links elsewhere, or an "Internal Item ID" link."""
-    from terraria_rag.facts import link_name
     from bs4 import BeautifulSoup
+
+    from terraria_rag.facts import link_name
     cells = [
         '<td class="result"><span class="i"><img alt="Aetherium Bathtub"/><span><span title="Aetherium Bathtub">'
         'Aetherium Bathtub</span><span class="eico s" title="Desktop, Console and Mobile versions"><span>'

@@ -55,9 +55,9 @@ def cited_sentences(answer, count):
 
 def check(client, model, sentence, sources):
     """One verdict for a sentence against the given sources."""
+    from .judge import RETRY_TEMPERATURE, quote_in
     from .llm import request_options
     from .pipeline import format_sources
-    from .judge import RETRY_TEMPERATURE, quote_in
     user = f"Excerpts:\n\n{format_sources(sources)}\n\nSentence to check:\n{re.sub(r'\[\d+\]', '', sentence).strip()}"
     request = dict(model=model, max_tokens=1024,
                    messages=[{"role": "system", "content": PROMPT}, {"role": "user", "content": user}],
